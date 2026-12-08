@@ -3,318 +3,75 @@ import numpy as np
 from qiskit import QuantumCircuit
 from qiskit.quantum_info import Statevector, Operator
 
-def _apply_1q_gate(tensor: np.ndarray, u_gate: np.ndarray) -> np.ndarray:
-    """Apply a 1-qubit unitary matrix (2x2) to an MPS tensor of shape (D_L, 2, D_R)."""
-    return np.einsum('ij,ljk->lik', u_gate, tensor)
-
-def _apply_2q_gate_adjacent(
-    tensor_a: np.ndarray, 
-    tensor_b: np.ndarray, 
-    u_gate_4x4: np.ndarray, 
-    reverse_qubits: bool = False,
-    max_bond: int = 64
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """
-    Apply a 2-qubit unitary matrix (4x4) to two adjacent MPS tensors.
-    tensor_a is at site j, tensor_b is at site j + 1.
-    Returns (new_tensor_a, new_tensor_b, s_trunc, truncation_error).
-    """
-    dl = tensor_a.shape[0]
-    dr = tensor_b.shape[2]
-    
-    # theta shape: (dl, 2, 2, dr) where index 1 is site j (tensor_a) and index 2 is site j+1 (tensor_b)
-    theta = np.einsum('ijk,klm->ijlm', tensor_a, tensor_b)
-    
-    # Qiskit 4x4 unitary is in basis (q_{out, 1}, q_{out, 0}, q_{in, 1}, q_{in, 0})
-    u_reshaped = u_gate_4x4.reshape(2, 2, 2, 2)
-    
-    if not reverse_qubits:
-        # q0 is site j (tensor_a), q1 is site j+1 (tensor_b)
-        theta_prime = np.einsum('badc,lcdr->labr', u_reshaped, theta)
-    else:
-        # q1 is site j (tensor_a), q0 is site j+1 (tensor_b)
-        theta_prime = np.einsum('badc,ldcr->lbar', u_reshaped, theta)
-        
-    mat = theta_prime.reshape(dl * 2, 2 * dr)
-    mat_norm = np.linalg.norm(mat)
-    if mat_norm > 1e-14:
-        mat = mat / mat_norm
-        
-    u, s, vh = np.linalg.svd(mat, full_matrices=False)
-    s_sq = s ** 2
-    s_sq_sum = np.sum(s_sq)
-    
-    chi = min(len(s), max_bond)
-    chi = max(1, min(chi, int(np.sum(s > 1e-14))))
-    
-    # Calculate SVD truncation error for this gate: sum of discarded singular values squared
-    if chi < len(s) and s_sq_sum > 1e-14:
-        trunc_err = float(np.sum(s_sq[chi:]) / s_sq_sum)
-    else:
-        trunc_err = 0.0
-    
-    u_trunc = u[:, :chi]
-    s_trunc = s[:chi]
-    vh_trunc = vh[:chi, :]
-    
-    s_norm = np.linalg.norm(s_trunc)
-    if s_norm > 1e-14:
-        s_trunc = s_trunc / s_norm
-        
-    new_a = u_trunc.reshape(dl, 2, chi)
-    svh = np.diag(s_trunc) @ vh_trunc
-    new_b = svh.reshape(chi, 2, dr)
-    
-    return new_a, new_b, s_trunc, trunc_err
+from src.engine.mps import MatrixProductState
 
 
-class _PermutedMPSChain:
-    """
-    Optimized 1D Matrix Product State chain with dynamic permutation tracking and
-    deferred unswap routing.
-    
-    Minimizes 2-qubit SWAP routing overhead and tracks cumulative SVD truncation error.
-    """
+class _PermutedMPSChain(MatrixProductState):
+    """Backward-compatible wrapper around the unified mixed-canonical MatrixProductState."""
+
     def __init__(self, num_qubits: int, max_bond: int = 64):
-        self.n = num_qubits
-        self.max_bond = max_bond
-        self.tensors: List[np.ndarray] = []
-        for _ in range(self.n):
-            t = np.zeros((1, 2, 1), dtype=complex)
-            t[0, 0, 0] = 1.0  # |0> ground state
-            self.tensors.append(t)
-            
-        self.qubit_at: List[int] = list(range(self.n))  # site -> logical qubit
-        self.pos: List[int] = list(range(self.n))       # logical qubit -> site
-        self.cumulative_truncation_error: float = 0.0
-        self.swap_count: int = 0
-        
-        self.swap_matrix = np.array([
-            [1, 0, 0, 0],
-            [0, 0, 1, 0],
-            [0, 1, 0, 0],
-            [0, 0, 0, 1]
-        ], dtype=complex)
-        
-    def apply_1q(self, q: int, u_1q: np.ndarray) -> None:
-        site = self.pos[q]
-        self.tensors[site] = _apply_1q_gate(self.tensors[site], u_1q)
-        
-    def _swap_sites(self, site_a: int, site_b: int) -> None:
-        """Apply adjacent SWAP between site_a and site_b (where site_b == site_a + 1)."""
-        new_a, new_b, _, trunc_err = _apply_2q_gate_adjacent(
-            self.tensors[site_a], 
-            self.tensors[site_b], 
-            self.swap_matrix, 
-            reverse_qubits=False, 
-            max_bond=self.max_bond
+        super().__init__(
+            num_qubits,
+            max_bond_dim=max_bond,
+            cutoff=1e-14,
+            precision="fp64",
+            optimize_topology=True,
         )
-        self.tensors[site_a] = new_a
-        self.tensors[site_b] = new_b
-        self.cumulative_truncation_error += trunc_err
-        self.swap_count += 1
-        
-        qa = self.qubit_at[site_a]
-        qb = self.qubit_at[site_b]
-        self.qubit_at[site_a] = qb
-        self.qubit_at[site_b] = qa
-        self.pos[qa] = site_b
-        self.pos[qb] = site_a
-        
-    def apply_2q(self, q1: int, q2: int, u_2q: np.ndarray, optimize_topology: bool = True) -> None:
-        """
-        Apply a 2-qubit gate between logical qubits q1 and q2.
-        If optimize_topology=True, route dynamically and defer unswapping.
-        """
-        p1 = self.pos[q1]
-        p2 = self.pos[q2]
-        
-        if abs(p1 - p2) == 1:
-            # Already adjacent on the MPS chain
-            left_site = min(p1, p2)
-            rev = (p1 > p2)
-            new_l, new_r, _, trunc_err = _apply_2q_gate_adjacent(
-                self.tensors[left_site],
-                self.tensors[left_site + 1],
-                u_2q,
-                reverse_qubits=rev,
-                max_bond=self.max_bond
-            )
-            self.tensors[left_site] = new_l
-            self.tensors[left_site + 1] = new_r
-            self.cumulative_truncation_error += trunc_err
-            return
-            
-        if optimize_topology:
-            # Route with dynamic permutation tracking (deferred unswapping)
-            if p1 < p2:
-                # Move p1 rightwards to p2 - 1
-                for s in range(p1, p2 - 1):
-                    self._swap_sites(s, s + 1)
-                left_site = p2 - 1
-            else:
-                # Move p2 rightwards to p1 - 1
-                for s in range(p2, p1 - 1):
-                    self._swap_sites(s, s + 1)
-                left_site = p1 - 1
-                
-            rev = (self.pos[q1] > self.pos[q2])
-            new_l, new_r, _, trunc_err = _apply_2q_gate_adjacent(
-                self.tensors[left_site],
-                self.tensors[left_site + 1],
-                u_2q,
-                reverse_qubits=rev,
-                max_bond=self.max_bond
-            )
-            self.tensors[left_site] = new_l
-            self.tensors[left_site + 1] = new_r
-            self.cumulative_truncation_error += trunc_err
-            # Notice: No unswap! Virtual positions remain tracked.
-        else:
-            # Fallback naive routing with immediate unswap
-            min_q = min(p1, p2)
-            max_q = max(p1, p2)
-            for step in range(min_q, max_q - 1):
-                self._swap_sites(step, step + 1)
-            left_site = max_q - 1
-            rev = (self.pos[q1] > self.pos[q2])
-            new_l, new_r, _, trunc_err = _apply_2q_gate_adjacent(
-                self.tensors[left_site],
-                self.tensors[left_site + 1],
-                u_2q,
-                reverse_qubits=rev,
-                max_bond=self.max_bond
-            )
-            self.tensors[left_site] = new_l
-            self.tensors[left_site + 1] = new_r
-            self.cumulative_truncation_error += trunc_err
-            for step in range(max_q - 2, min_q - 1, -1):
-                self._swap_sites(step, step + 1)
-                
-    def align_bipartition(self, subsystem_size: int) -> None:
-        """
-        Hierarchical bipartite alignment: ensure all qubits in Subsystem A (q < subsystem_size)
-        are placed on sites < subsystem_size, and all Subsystem B qubits (q >= subsystem_size)
-        are on sites >= subsystem_size.
-        
-        Local permutations within A or B do not affect bipartite Schmidt spectrum across the cut bond.
-        """
-        n_a = subsystem_size
-        while True:
-            # Find any site < n_a holding a qubit >= n_a (B qubit in A region)
-            invader_b_site = None
-            for s in range(n_a - 1, -1, -1):
-                if self.qubit_at[s] >= n_a:
-                    invader_b_site = s
-                    break
-                    
-            # Find any site >= n_a holding a qubit < n_a (A qubit in B region)
-            invader_a_site = None
-            for s in range(n_a, self.n):
-                if self.qubit_at[s] < n_a:
-                    invader_a_site = s
-                    break
-                    
-            if invader_b_site is None or invader_a_site is None:
-                # All subsystem A qubits are on left, and B qubits on right
-                break
-                
-            # Move invader B rightwards to cut site n_a - 1
-            for s in range(invader_b_site, n_a - 1):
-                self._swap_sites(s, s + 1)
-                
-            # Move invader A leftwards to cut site n_a
-            for s in range(invader_a_site, n_a, -1):
-                self._swap_sites(s - 1, s)
-                
-            # Cross cut bond: swap site (n_a - 1) and n_a
-            self._swap_sites(n_a - 1, n_a)
+        self.n = self.num_qubits
+        self.max_bond = self.max_bond_dim
 
 
 def _calculate_mps_bipartite_entropy(
-    circuit: QuantumCircuit, 
-    subsystem_size: int, 
+    circuit: QuantumCircuit,
+    subsystem_size: int,
     max_bond_dimension: int = 64,
     optimize_topology: bool = True
 ) -> Dict[str, Any]:
     """
     Calculate Bipartite Von Neumann Entanglement Entropy for large qubit systems (30 - 100+ qubits)
-    by simulating the 1D Tensor Network Matrix Product State (MPS) chain with topology optimization
-    and deferred unswap routing.
-    
+    using the unified mixed-canonical MatrixProductState engine with deferred-unswap topology
+    routing and exact central-bond Schmidt SVD.
+
     Memory consumption: < 2 MB regardless of qubit count.
     """
+    from src.engine.mps import MatrixProductState
+
     n = circuit.num_qubits
     n_a = subsystem_size
     n_b = n - n_a
     s_max = float(min(n_a, n_b))
-    
-    chain = _PermutedMPSChain(n, max_bond=max_bond_dimension)
-    
-    # Decompose circuit operations
+
+    chain = MatrixProductState(
+        n,
+        max_bond_dim=max_bond_dimension,
+        cutoff=1e-14,
+        precision="fp64",
+        optimize_topology=optimize_topology,
+    )
+
     circ_clean = circuit.copy()
     circ_clean.remove_final_measurements(inplace=True)
-    
+
     for instruction in circ_clean.data:
         op = instruction.operation
         qargs = [circ_clean.find_bit(q).index for q in instruction.qubits]
-        
+
         if op.name in ("barrier", "measure", "delay"):
             continue
-            
+
         if len(qargs) == 1:
-            q = qargs[0]
-            u_1q = Operator(op).data
-            chain.apply_1q(q, u_1q)
-            
+            chain.apply_1q(qargs[0], Operator(op).data)
         elif len(qargs) == 2:
-            q1, q2 = qargs[0], qargs[1]
-            u_2q = Operator(op).data
-            chain.apply_2q(q1, q2, u_2q, optimize_topology=optimize_topology)
-            
-    # Align qubits across bipartite cut boundary with minimal cut crossings
+            chain.apply_2q(qargs[0], qargs[1], Operator(op).data, optimize_topology=optimize_topology)
+
+    # Align logical qubits across bipartite cut boundary with minimal cut crossings
     if optimize_topology:
         chain.align_bipartition(n_a)
     else:
-        # Full restore to initial identity mapping
-        for target_site in range(n):
-            curr_site = chain.pos[target_site]
-            for s in range(curr_site, target_site, -1):
-                chain._swap_sites(s - 1, s)
+        chain.restore_canonical_order()
 
-    tensors = chain.tensors
-
-    # Bring MPS into canonical form around bipartite cut bond (n_a - 1)
-    # 1. Left-canonical QR sweep from site 0 to n_a - 2
-    for i in range(0, n_a - 1):
-        t = tensors[i]
-        d_l, p, d_r = t.shape
-        mat = t.reshape(d_l * p, d_r)
-        q_mat, r_mat = np.linalg.qr(mat)
-        tensors[i] = q_mat.reshape(d_l, p, -1)
-        tensors[i + 1] = np.einsum('ij,jkl->ikl', r_mat, tensors[i + 1])
-        
-    # 2. Right-canonical QR sweep from site n - 1 down to n_a + 1
-    for i in range(n - 1, n_a, -1):
-        t = tensors[i]
-        d_l, p, d_r = t.shape
-        mat = t.reshape(d_l, p * d_r)
-        q_mat, r_mat = np.linalg.qr(mat.T)
-        tensors[i] = q_mat.T.reshape(-1, p, d_r)
-        tensors[i - 1] = np.einsum('ijk,kl->ijl', tensors[i - 1], r_mat.T)
-        
-    # 3. Exact central bond SVD between site n_a - 1 and n_a
-    t_left = tensors[n_a - 1]
-    t_right = tensors[n_a]
-    theta_cut = np.einsum('ijk,klm->ijlm', t_left, t_right)
-    mat_cut = theta_cut.reshape(t_left.shape[0] * 2, 2 * t_right.shape[2])
-    
-    central_singular_values = np.linalg.svd(mat_cut, compute_uv=False)
-    
-    # Normalize singular values
-    s_norm = np.linalg.norm(central_singular_values)
-    if s_norm > 1e-14:
-        central_singular_values = central_singular_values / s_norm
+    # Exact mixed-canonical Schmidt spectrum across cut bond (n_a - 1, n_a)
+    central_singular_values = chain.bond_schmidt_spectrum(n_a - 1)
 
     # Compute Von Neumann Entanglement Entropy from central bond singular values
     probs = central_singular_values ** 2
@@ -668,35 +425,13 @@ def calculate_mps_entanglement_entropy(
             raise ValueError(f"cut_index must be between 0 and {n - 2}.")
         bond_idx = min(cut_index, n - 2)
 
-    # Canonicalize a copy of the MPS chain toward bond_idx to guarantee exact Schmidt values
-    tensors = [t.astype(np.complex128, copy=True) for t in mps.tensors]
+    # Operate on a pure copy so the caller's MPS state is never mutated.
+    # If virtual permutation is non-identity, align bipartition before computing cut SVD.
+    work = mps.copy()
+    if work.qubit_at != list(range(n)):
+        work.align_bipartition(bond_idx + 1)
 
-    # Left-canonical QR sweep from site 0 to bond_idx - 1
-    for i in range(0, bond_idx):
-        t = tensors[i]
-        d_l, p, d_r = t.shape
-        q_mat, r_mat = np.linalg.qr(t.reshape(d_l * p, d_r))
-        tensors[i] = q_mat.reshape(d_l, p, -1)
-        tensors[i + 1] = np.einsum("ij,jkl->ikl", r_mat, tensors[i + 1])
-
-    # Right-canonical QR sweep from site n - 1 down to bond_idx + 2
-    for i in range(n - 1, bond_idx + 1, -1):
-        t = tensors[i]
-        d_l, p, d_r = t.shape
-        q_mat, r_mat = np.linalg.qr(t.reshape(d_l, p * d_r).T)
-        tensors[i] = q_mat.T.reshape(-1, p, d_r)
-        tensors[i - 1] = np.einsum("ijk,kl->ijl", tensors[i - 1], r_mat.T)
-
-    # Two-site contraction and SVD across (bond_idx, bond_idx + 1)
-    t_left = tensors[bond_idx]
-    t_right = tensors[bond_idx + 1]
-    theta = np.einsum("ijk,klm->ijlm", t_left, t_right)
-    mat_cut = theta.reshape(t_left.shape[0] * 2, 2 * t_right.shape[2])
-
-    sigma = np.linalg.svd(mat_cut, compute_uv=False)
-    s_norm = float(np.linalg.norm(sigma))
-    if s_norm > 1e-14:
-        sigma = sigma / s_norm
+    sigma = work.bond_schmidt_spectrum(bond_idx)
 
     probs = sigma ** 2
     non_zero = probs[probs > 1e-14]

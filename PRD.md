@@ -304,10 +304,11 @@ where:
 
       $$\text{Memory Saved Ratio} \approx 2^n \times$$
 
-### FR-20: MPS SWAP Network Routing & SVD Truncation Fidelity (`--mps`, `--max-bond-dim`, `--svd-cutoff`)
-- **Description:** The native Matrix Product State (`MatrixProductState`) engine in `src/engine/mps.py` must support arbitrary non-adjacent 2-qubit gates ($|i - j| > 1$) from OpenQASM 2.0 and algorithmic circuits while tracking cumulative singular value truncation error and overall tensor-network fidelity.
+### FR-20: Unified Mixed-Canonical MPS, Deferred-Unswap Routing, & Noisy MPS Trajectories (`--mps`, `--max-bond-dim`, `--svd-cutoff`)
+- **Description:** The unified mixed-canonical Matrix Product State (`MatrixProductState`) engine in `src/engine/mps.py` (also shared by `src/engine/entanglement.py`) must maintain an explicit orthogonality center (`ortho_center`), support arbitrary non-adjacent 2-qubit gates ($|i - j| > 1$) with optional deferred-unswap virtual permutation routing, track cumulative singular value truncation fidelity, and execute stochastic MCWF noisy MPS trajectories in $\mathcal{O}(\chi^2)$ local Kraus complexity.
 - **Specifications & Behavior:**
-  - **Automated SWAP Network Routing:** Decomposes long-range 2-qubit gates acting on sites $(i, j)$ with $|i - j| > 1$ into a bridal chain of nearest-neighbor SWAP contractions to bring the qubits adjacent, applies the target 2-qubit unitary, and reverses the SWAP chain to restore canonical site ordering while incrementing `swap_count`.
+  - **Mixed-Canonical Orthogonality Center & Optimal SVD Truncation:** Tracks `ortho_center` across QR/LQ sweeps so every 2-qubit SVD operates on the globally optimal Schmidt basis and every single-qubit non-unitary MCWF Kraus operator ($K_0/K_1$ amplitude damping, dephasing, depolarizing) executes locally in $\mathcal{O}(\chi^2)$ without increasing bond dimension.
+  - **SWAP Network & Deferred-Unswap Routing:** Decomposes long-range 2-qubit gates acting on sites $(i, j)$ with $|i - j| > 1$ via nearest-neighbor SWAP contractions, with optional `optimize_topology=True` deferred-unswap permutation tracking (`qubit_at` / `pos`) honored directly by `to_statevector()`, `sample_single_shot()`, `expectation_mps()`, and `calculate_mps_entanglement_entropy()`.
   - **SVD Truncation Fidelity Tracking:** During each 2-qubit bond SVD split capped at `max_bond_dim` ($\chi_{\max}$) and `svd_cutoff`, calculates the discarded spectral weight $\epsilon_{\text{step}} = \sum_{k > \chi_{\max}} \lambda_k^2 / \sum_{\text{all}} \lambda_k^2$ and updates multiplicative fidelity:
 
     $$F_{\text{MPS}} = \prod_{\text{steps}} (1 - \epsilon_{\text{step}})$$

@@ -261,3 +261,126 @@ def test_runner_mps_qasm_execution_end_to_end():
     assert res_qasm["swap_count"] > 0
     assert "qasm_metrics" in res_qasm
     assert res_qasm["qasm_metrics"]["total_gates"] > 0
+
+
+def test_mps_mixed_canonical_isometry_invariants():
+    """Verify exact left/right isometry and center Frobenius norm across all orthogonality centers."""
+    qc = QuantumCircuit(6)
+    qc.h(0)
+    qc.ry(0.7, 1)
+    qc.cx(0, 1)
+    qc.cx(1, 2)
+    qc.rz(1.1, 3)
+    qc.cx(2, 3)
+    qc.cx(3, 4)
+    qc.cx(4, 5)
+    qc.rx(0.4, 2)
+
+    res = simulate_mps(qc, bond_dimension=64, cutoff=1e-14, shots=16, seed=42)
+    mps = res["mps"]
+
+    for center in range(mps.num_qubits):
+        mps.move_orthogonality_center(center)
+        assert mps.ortho_center == center
+        # Center tensor Frobenius norm equals exact global state norm 1.0
+        assert float(np.linalg.norm(mps.tensors[center])) == pytest.approx(1.0, abs=1e-12)
+        # Left tensors j < center must satisfy sum_{l,s} A^dag A = I
+        for j in range(center):
+            t = mps.tensors[j]
+            gram_l = np.einsum("lsr,lsR->rR", np.conj(t), t)
+            np.testing.assert_allclose(gram_l, np.eye(t.shape[2]), atol=1e-12)
+        # Right tensors j > center must satisfy sum_{s,r} B B^dag = I
+        for j in range(center + 1, mps.num_qubits):
+            t = mps.tensors[j]
+            gram_r = np.einsum("lsr,Lsr->lL", t, np.conj(t))
+            np.testing.assert_allclose(gram_r, np.eye(t.shape[0]), atol=1e-12)
+
+
+def test_mps_deferred_unswap_topology_optimization_parity():
+    """Verify deferred-unswap routing cuts SWAP count while preserving exact probabilities, observables, and entropy."""
+    from src.engine.observables import expectation_mps, expectation_statevector
+    from src.engine.entanglement import calculate_mps_entanglement_entropy, calculate_bipartite_entropy
+
+    qc = QuantumCircuit(6)
+    qc.h(0)
+    qc.ry(0.65, 1)
+    qc.rx(0.95, 2)
+    qc.cx(0, 5)
+    qc.cz(1, 4)
+    qc.cx(0, 3)
+    qc.cx(2, 5)
+
+    res_naive = simulate_mps(qc, bond_dimension=64, cutoff=1e-14, shots=64, seed=42, optimize_topology=False)
+    res_opt = simulate_mps(qc, bond_dimension=64, cutoff=1e-14, shots=64, seed=42, optimize_topology=True)
+
+    assert res_opt["swap_count"] < res_naive["swap_count"]
+    assert res_opt["topology_optimized"] is True
+
+    sv_exact = np.array(Statevector.from_instruction(qc))
+    p_exact = np.abs(sv_exact) ** 2
+    np.testing.assert_allclose(res_opt["probabilities"], p_exact, atol=1e-11)
+
+    for p_str in ("ZIIIIZ", "XXXXXX", "XYZXYZ", "IZIZIZ"):
+        e_opt = expectation_mps(res_opt["mps"], p_str)
+        e_exact = expectation_statevector(sv_exact, p_str)
+        assert e_opt == pytest.approx(e_exact, abs=1e-10)
+
+    ent_opt = calculate_mps_entanglement_entropy(res_opt["mps"])
+    ent_exact = calculate_bipartite_entropy(qc, method="statevector")["von_neumann_entropy"]
+    assert ent_opt == pytest.approx(ent_exact, abs=1e-3)
+
+
+def test_noisy_mps_trajectories_physics_and_30q_scalability():
+    """Verify local O(chi^2) MCWF amplitude damping, noisy GHZ convergence vs statevector MCWF, and 30q noisy MPS."""
+    from src.engine.noise import TrajectoryNoiseModel
+    from src.engine.simulator import simulate_trajectories
+    from cli.runner import run_single_simulation
+
+    # 1. Exact T1 amplitude damping decay on |1> with analytical rate gamma = 0.25
+    mps_t1 = MatrixProductState(1)
+    mps_t1.apply_pauli(0, "X")
+    rng = np.random.default_rng(123)
+    jumps = 0
+    trials = 1000
+    for _ in range(trials):
+        m = mps_t1.copy()
+        if m.apply_amplitude_damping_mcwf(0, gamma=0.25, rng=rng):
+            jumps += 1
+            assert float(np.abs(m.tensors[0][0, 0, 0]) ** 2) == pytest.approx(1.0, abs=1e-12)
+        else:
+            assert float(np.abs(m.tensors[0][0, 1, 0]) ** 2) == pytest.approx(1.0, abs=1e-12)
+    assert abs((jumps / trials) - 0.25) < 0.05
+
+    # 2. 3-qubit noisy GHZ statistical parity between Noisy MPS Trajectories and Statevector MCWF
+    ghz3 = QuantumCircuit(3)
+    ghz3.h(0)
+    ghz3.cx(0, 1)
+    ghz3.cx(1, 2)
+    shots = 256
+    res_mps_noisy = simulate_mps(ghz3, bond_dimension=16, shots=shots, seed=42, noise_level="medium")
+    res_sv_noisy = simulate_trajectories(ghz3, noise_model="medium", shots=shots, seed=42, num_workers=1)
+
+    assert res_mps_noisy["success"] is True
+    assert res_mps_noisy["noise_method"] == "mps_trajectory"
+    assert res_mps_noisy["pauli_jump_count"] > 0
+    mps_ghz_pop = (res_mps_noisy["counts"].get("000", 0) + res_mps_noisy["counts"].get("111", 0)) / shots
+    sv_ghz_pop = (res_sv_noisy["counts"].get("000", 0) + res_sv_noisy["counts"].get("111", 0)) / shots
+    assert mps_ghz_pop < 1.0
+    assert abs(mps_ghz_pop - sv_ghz_pop) < 0.12
+
+    # 3. 30-qubit noisy MPS trajectory runs in < 5 MB RAM without 2^n statevector allocation
+    qc30 = generate_shallow_circuit(30)
+    res30 = simulate_mps(qc30, bond_dimension=8, shots=8, seed=7, noise_level="low")
+    assert res30["success"] is True
+    assert res30["qubits"] == 30
+    assert res30["memory_bytes"] < 5 * 1024 * 1024
+    assert sum(res30["counts"].values()) == 8
+
+    # 4. CLI runner end-to-end with method='mps' and noise_level='low'
+    r_cli = run_single_simulation(
+        qubits=4, workload_type="shallow", depth=1, method="mps",
+        bond_dimension=16, noise_level="low", shots=32, runs=1
+    )
+    assert r_cli["success"] is True
+    assert r_cli["method"] == "mps"
+    assert r_cli["noise_level"] == "low"

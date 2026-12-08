@@ -188,7 +188,9 @@ def expectation_mps(mps: MatrixProductState, pauli_str: str) -> float:
     norm, _, _ = parse_pauli_string(pauli_str, expected_qubits=n)
 
     env = np.ones((1, 1), dtype=np.complex128)
-    for k, ch in enumerate(norm):
+    qubit_at = getattr(mps, "qubit_at", list(range(n)))
+    for k in range(n):
+        ch = norm[qubit_at[k]]
         ak = mps.tensors[k].astype(np.complex128, copy=False)  # shape (d_l, 2, d_r)
         ak_conj = np.conj(ak)
         op_k = PAULI_MATRICES_FP64[ch]  # shape (2, 2)

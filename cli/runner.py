@@ -207,12 +207,13 @@ def run_single_simulation(
     # 4. Simulation run with Energy Profiler, noise, multi-GPU/device, workers, and method support (multiple runs)
     from src.profiler.energy import EnergyProfiler
     noise_model = None
+    physical_pnm = None
     if noise_profile:
         from src.engine.physical_noise import PhysicalNoiseModel
-        pnm = PhysicalNoiseModel.from_json(noise_profile)
-        noise_model = pnm.to_qiskit_noise_model(active_qubits=list(range(circuit.num_qubits)))
+        physical_pnm = PhysicalNoiseModel.from_json(noise_profile)
+        noise_model = physical_pnm.to_qiskit_noise_model(active_qubits=list(range(circuit.num_qubits)))
         if noise_level == 'none':
-            noise_level = f"physical:{pnm.backend_name}"
+            noise_level = f"physical:{physical_pnm.backend_name}"
     else:
         noise_model = get_noise_model(noise_level)
 
@@ -224,6 +225,7 @@ def run_single_simulation(
         from src.engine.mps import simulate_mps
         mps_latencies = []
         last_mps_res = None
+        mps_noise_obj = physical_pnm if physical_pnm is not None else None
         with EnergyProfiler() as energy_prof:
             for _ in range(runs):
                 mps_res = simulate_mps(
@@ -231,7 +233,9 @@ def run_single_simulation(
                     bond_dimension=bond_dimension,
                     cutoff=svd_cutoff,
                     shots=shots,
-                    precision=precision
+                    precision=precision,
+                    noise_level=noise_level,
+                    noise_model=mps_noise_obj
                 )
                 mps_latencies.append(mps_res["latency"])
                 last_mps_res = mps_res
@@ -259,17 +263,20 @@ def run_single_simulation(
                 "bond_dimension": bond_dimension,
                 "cutoff": svd_cutoff,
                 "shots": shots,
+                "noise_level": noise_level,
+                "noise_method": last_mps_res.get("noise_method", "none"),
                 "counts": last_mps_res["counts"]
             },
             "native_kernel_used": False,
             "accelerator_backend": "CPU (MPS Tensor Network)",
             "accelerator_badge": None,
             "fusion_metrics": None,
-            "physical_noise_profile": None,
+            "physical_noise_profile": physical_pnm.backend_name if physical_pnm is not None else None,
             "mps_fidelity": last_mps_res["mps_fidelity"],
             "cumulative_truncation_error": last_mps_res["cumulative_truncation_error"],
             "max_active_bond_dim": last_mps_res["max_active_bond_dim"],
             "swap_count": last_mps_res["swap_count"],
+            "pauli_jump_count": last_mps_res.get("pauli_jump_count", 0),
             "bipartite_entropy_ebits": last_mps_res.get("bipartite_entropy_ebits", 0.0),
             "bipartite_entanglement_entropy_ebits": last_mps_res.get("bipartite_entropy_ebits", 0.0),
             "end_to_end_zz_expectation": last_mps_res.get("end_to_end_zz_expectation", 0.0),

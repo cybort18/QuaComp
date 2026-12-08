@@ -16,7 +16,7 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![CI](https://github.com/cybort18/QuaComp/actions/workflows/ci.yml/badge.svg)](https://github.com/cybort18/QuaComp/actions)
-[![Tests Status](https://img.shields.io/badge/tests-294%20passed-green.svg)](#running-tests)
+[![Tests Status](https://img.shields.io/badge/tests-297%20passed-green.svg)](#running-tests)
 [![Coverage](https://img.shields.io/badge/coverage-82%25%20measured-blue.svg)](#running-tests)
 [![PRD](https://img.shields.io/badge/docs-PRD%20v1.0.0-blue.svg)](PRD.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -30,7 +30,7 @@
 QuaComp is an open-source Python CLI emulation engine and hardware roofline profiler designed to evaluate the computational limits of classical computers when representing quantum computation across **three complementary solver paradigms**:
 
 1. **Statevector Engine ($\mathcal{O}(2^n)$)**: Exact dense Hilbert-space evolution for circuits with high non-Clifford gate density up to physical RAM capacity ($\sim 28\text{--}30$ qubits), accelerated via zero-copy C++17 OpenMP/SIMD statevector/MCWF/Pauli kernels, Apple Metal, and NVIDIA CUDA (`fp64`/`fp32`).
-2. **Matrix Product State / MPS Engine ($\mathcal{O}(n \cdot \chi^3)$)**: 1D tensor network train with automated *SWAP network routing* for non-local 2-qubit gates ($|i - j| > 1$) and cumulative *SVD truncation fidelity* tracking for low-to-moderate entanglement circuits beyond 30 qubits.
+2. **Matrix Product State / MPS Engine ($\mathcal{O}(n \cdot \chi^3)$)**: Unified mixed-canonical 1D tensor network with orthogonality-center tracking, deferred-unswap SWAP routing for non-local 2-qubit gates ($|i - j| > 1$), local $\mathcal{O}(\chi^2)$ MCWF noisy MPS trajectories, and cumulative *SVD truncation fidelity* tracking for low-to-moderate entanglement circuits beyond 30 qubits.
 3. **Stabilizer Tableau Engine ($\mathcal{O}(n^2)$)**: Bit-packed `uint64` symplectic implementation of the Aaronson-Gottesman CHP algorithm capable of simulating **100 to 1,000+ maximally entangled qubits** (Clifford circuits, QEC Repetition/Rotated Surface Codes, and noisy Pauli frame Monte Carlo trajectories) in under 600 KB of RAM.
 
 ### Core Scientific & Engineering Capabilities
@@ -90,10 +90,10 @@ python -m cli.main --quick --compare --target apple_m3
 | Capability | QuaComp Implementation | Operational Limit & Complexity Bound |
 | :--- | :--- | :--- |
 | **Dense Statevector** | `complex128` (`fp64`) or `complex64` (`fp32`) state evolution | O(2^n × 16 B) or O(2^n × 8 B). Practical ceiling: ~28–30 qubits on 16–32 GB RAM. |
-| **MPS Tensor Network** | 1D tensor chain with SWAP routing & truncated SVD | O(n · χ^3) time, O(n · χ^2) memory. Tracks cumulative SVD fidelity F_mps. |
+| **MPS Tensor Network** | Mixed-canonical 1D tensor chain with orthogonality center, deferred-unswap routing & truncated SVD | O(n · χ^3) time, O(n · χ^2) memory. Supports O(χ^2) local MCWF noisy trajectories & SVD fidelity F_mps. |
 | **Stabilizer Tableau** | Bit-packed `uint64` Aaronson-Gottesman 2n × (2n + 1) binary symplectic matrix | O(n^2 / 4) bytes (~6.5 KB for 100q; ~502 KB for 1,000q). Exact for Clifford & QEC circuits up to 1,000+ qubits. |
 | **Auto-Solver Router** | Static profiler for Magic Density vs. Entanglement Topology | Automatically dispatches circuits to `stabilizer`, `mps`, or `statevector`. |
-| **Stochastic Noise Engine** | MCWF statevector jumps O(2^n) & Pauli frame stabilizer trajectories O(n^2) | Bypasses the O(4^n) density matrix wall; supports noisy 100+ qubit Clifford runs. |
+| **Stochastic Noise Engine** | MCWF statevector jumps O(2^n), local MPS trajectories O(n·χ^3), & Pauli frame stabilizer O(n^2) | Bypasses the O(4^n) density matrix wall; supports noisy 30+ qubit MPS and 100+ qubit Clifford runs. |
 | **In-Place Observables** | Pauli string ⟨P⟩, Ising energy ⟨H_Ising⟩, and bipartite entropy S(ρ_A) | Evaluated via bitwise indexing, MPS transfer matrices, or GF(2) symplectic rank. |
 | **Roofline Bandwidth** | Solver-aware Effective Memory Bandwidth (GB/s) & Arithmetic Intensity | 0.4375 FLOPs/B (Statevector FP64), 0.875 FLOPs/B (FP32), 2.0 FLOPs/B (MPS χ=16), 0.75 FLOPs/B (Stabilizer). |
 | **Hardware Acceleration** | NVIDIA CUDA (`fusion.cu`), Apple Metal (`fusion.metal`), zero-copy C++17 OpenMP/SIMD, NumPy | 4-tier graceful fallback guarantees 100% execution across Linux, macOS, and Windows. |
