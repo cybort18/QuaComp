@@ -739,6 +739,7 @@ def simulate_mps(
         circ_clean,
         basis_gates=basis_gates,
         optimization_level=0,
+        translation_method="translator",
         seed_transpiler=(seed if isinstance(seed, int) else 42),
     )
 

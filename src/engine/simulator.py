@@ -200,6 +200,8 @@ def simulate_trajectories(
     tqc = transpile(
         circ_clean,
         basis_gates=basis_gates,
+        optimization_level=1,
+        translation_method="translator",
         seed_transpiler=(seed if isinstance(seed, int) else 42),
     )
 
@@ -434,6 +436,7 @@ def evolve_statevector(circuit: Any, precision: str = "fp64", use_cpp: bool = Tr
         circ_clean,
         basis_gates=basis_gates,
         optimization_level=0,
+        translation_method="translator",
         seed_transpiler=42,
     )
 
