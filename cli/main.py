@@ -38,7 +38,7 @@ def build_argument_parser() -> argparse.ArgumentParser:
     # Benchmark parameters
     param_group = parser.add_argument_group("Simulation Parameters")
     param_group.add_argument("--qubits", type=int, default=10, help="Number of qubits for custom run (default 10).")
-    param_group.add_argument("--type", choices=["shallow", "deep", "qft", "vqe", "qaoa", "qv"], default="qft", help="Workload type (default qft).")
+    param_group.add_argument("--type", choices=["shallow", "deep", "qft", "vqe", "qaoa", "qv", "qec_rep", "qec_surface"], default="qft", help="Workload type (default qft; qec_rep and qec_surface generate Clifford QEC syndrome extraction circuits).")
     param_group.add_argument("--vqe", action="store_true", help="Shorthand for VQE variational ansatz workload (--type vqe).")
     param_group.add_argument("--qaoa", action="store_true", help="Shorthand for QAOA Max-Cut variational workload (--type qaoa).")
     param_group.add_argument("--qv", action="store_true", help="Shorthand for Quantum Volume square model benchmark (--type qv).")

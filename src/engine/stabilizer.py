@@ -49,13 +49,33 @@ def is_clifford_angle(theta: Any, tol: float = 1e-7) -> Tuple[bool, int]:
     return False, 0
 
 
+def _popcount_u64(arr: np.ndarray) -> np.ndarray:
+    """
+    Compute per-element population count (number of set bits) of a uint64 NumPy array.
+    Uses NumPy 2.0+ native SIMD `np.bitwise_count` when available, with a branchless
+    64-bit SWAR fallback for older NumPy versions.
+    """
+    if hasattr(np, "bitwise_count"):
+        return np.bitwise_count(arr)
+    x = arr.astype(np.uint64, copy=True)
+    x = x - ((x >> np.uint64(1)) & np.uint64(0x5555555555555555))
+    x = (x & np.uint64(0x3333333333333333)) + ((x >> np.uint64(2)) & np.uint64(0x3333333333333333))
+    x = (x + (x >> np.uint64(4))) & np.uint64(0x0F0F0F0F0F0F0F0F)
+    return ((x * np.uint64(0x0101010101010101)) >> np.uint64(56)).astype(np.uint8)
+
+
 class StabilizerTableau:
     """
-    Symplectic binary tableau simulator for n-qubit Clifford circuits.
+    Bit-packed uint64 symplectic binary tableau simulator for n-qubit Clifford circuits.
 
-    Memory complexity: O(n^2) bytes.
-    Unitary Clifford gate complexity: O(n) per gate via vectorized column updates.
-    Computational-basis measurement complexity: O(n^2).
+    Packs 64 qubit columns per uint64 word across (2n + 1) rows:
+      - Rows 0 .. n-1: Destabilizer generators
+      - Rows n .. 2n-1: Stabilizer generators
+      - Row 2n: Scratchpad row
+
+    Memory complexity: O(n^2 / 4) bytes (up to 8x denser than uint8 bit arrays).
+    Unitary Clifford gate complexity: O(n) per gate via vectorized word-bit updates.
+    Computational-basis measurement & rowsum complexity: O(n^2 / 64) word operations.
     """
 
     def __init__(self, num_qubits: int, _init_identity: bool = True) -> None:
@@ -66,31 +86,79 @@ class StabilizerTableau:
 
         self.num_qubits: int = num_qubits
         n = num_qubits
+        self.num_words: int = (n + 63) // 64
 
-        # Rows 0..n-1: Destabilizers; Rows n..2n-1: Stabilizers; Row 2n: Scratchpad
-        self.x: np.ndarray = np.zeros((2 * n + 1, n), dtype=np.uint8)
-        self.z: np.ndarray = np.zeros((2 * n + 1, n), dtype=np.uint8)
-        self.r: np.ndarray = np.zeros(2 * n + 1, dtype=np.uint8)
+        # Bit-packed uint64 arrays: Rows 0..n-1 Destabilizers; n..2n-1 Stabilizers; 2n Scratchpad
+        self._x: np.ndarray = np.zeros((2 * n + 1, self.num_words), dtype=np.uint64)
+        self._z: np.ndarray = np.zeros((2 * n + 1, self.num_words), dtype=np.uint64)
+        self._r: np.ndarray = np.zeros(2 * n + 1, dtype=np.uint8)
         self.clifford_gate_count: int = 0
 
         if _init_identity:
-            idx = np.arange(n)
-            self.x[idx, idx] = 1
-            self.z[idx + n, idx] = 1
+            idx = np.arange(n, dtype=np.int64)
+            words = idx >> 6
+            bits = np.uint64(1) << (idx & 63).astype(np.uint64)
+            self._x[idx, words] = bits
+            self._z[idx + n, words] = bits
+
+    @property
+    def x_packed(self) -> np.ndarray:
+        """Direct reference to the bit-packed uint64 X tableau of shape (2n + 1, ceil(n/64))."""
+        return self._x
+
+    @property
+    def z_packed(self) -> np.ndarray:
+        """Direct reference to the bit-packed uint64 Z tableau of shape (2n + 1, ceil(n/64))."""
+        return self._z
+
+    @property
+    def r(self) -> np.ndarray:
+        """Phase sign vector of shape (2n + 1,) with values in {0, 1}."""
+        return self._r
+
+    @r.setter
+    def r(self, value: np.ndarray) -> None:
+        self._r = np.asarray(value, dtype=np.uint8)
+
+    @property
+    def x(self) -> np.ndarray:
+        """Unpacked uint8 view (2n + 1, n) of the X tableau for backward compatibility."""
+        raw_bytes = self._x.astype("<u8", copy=False).view(np.uint8)
+        return np.unpackbits(raw_bytes, axis=1, bitorder="little")[:, :self.num_qubits]
+
+    @property
+    def z(self) -> np.ndarray:
+        """Unpacked uint8 view (2n + 1, n) of the Z tableau for backward compatibility."""
+        raw_bytes = self._z.astype("<u8", copy=False).view(np.uint8)
+        return np.unpackbits(raw_bytes, axis=1, bitorder="little")[:, :self.num_qubits]
+
+    def get_x_column(self, a: int, rows: Optional[int] = None) -> np.ndarray:
+        """Extract single qubit column `a` from X tableau as a 1D uint8 {0,1} vector."""
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        end = (2 * self.num_qubits) if rows is None else rows
+        return ((self._x[:end, w] >> bit) & np.uint64(1)).astype(np.uint8)
+
+    def get_z_column(self, a: int, rows: Optional[int] = None) -> np.ndarray:
+        """Extract single qubit column `a` from Z tableau as a 1D uint8 {0,1} vector."""
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        end = (2 * self.num_qubits) if rows is None else rows
+        return ((self._z[:end, w] >> bit) & np.uint64(1)).astype(np.uint8)
 
     def copy(self) -> "StabilizerTableau":
-        """Create an independent copy of the stabilizer tableau."""
+        """Create an independent copy of the bit-packed stabilizer tableau."""
         clone = StabilizerTableau(self.num_qubits, _init_identity=False)
-        clone.x = self.x.copy()
-        clone.z = self.z.copy()
-        clone.r = self.r.copy()
+        clone._x = self._x.copy()
+        clone._z = self._z.copy()
+        clone._r = self._r.copy()
         clone.clifford_gate_count = self.clifford_gate_count
         return clone
 
     @property
     def tableau_memory_bytes(self) -> int:
-        """Total memory footprint of the binary symplectic tableau arrays in bytes."""
-        return int(self.x.nbytes + self.z.nbytes + self.r.nbytes)
+        """Total memory footprint of the bit-packed binary symplectic tableau arrays in bytes."""
+        return int(self._x.nbytes + self._z.nbytes + self._r.nbytes)
 
     def _validate_qubit(self, a: int) -> None:
         if not isinstance(a, (int, np.integer)):
@@ -99,7 +167,7 @@ class StabilizerTableau:
             raise IndexError(f"Qubit index {a} out of range for {self.num_qubits}-qubit tableau.")
 
     # =========================================================================
-    # Unitary Clifford Gate Transformations (O(n) per gate)
+    # Unitary Clifford Gate Transformations (O(n) per gate, bit-packed uint64)
     # =========================================================================
 
     def apply_id(self, a: int) -> None:
@@ -113,12 +181,15 @@ class StabilizerTableau:
         """Hadamard gate H(a): r_i ^= x_{i,a} & z_{i,a}; swap(x_{i,a}, z_{i,a})."""
         self._validate_qubit(a)
         n2 = 2 * self.num_qubits
-        xa = self.x[:n2, a]
-        za = self.z[:n2, a]
-        self.r[:n2] ^= (xa & za)
-        tmp = xa.copy()
-        self.x[:n2, a] = za
-        self.z[:n2, a] = tmp
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        mask = np.uint64(1) << bit
+        xc = self._x[:n2, w]
+        zc = self._z[:n2, w]
+        self._r[:n2] ^= (((xc & zc) >> bit) & np.uint64(1)).astype(np.uint8)
+        diff = (xc ^ zc) & mask
+        xc ^= diff
+        zc ^= diff
         self.clifford_gate_count += 1
 
     h = apply_h
@@ -127,10 +198,13 @@ class StabilizerTableau:
         """Phase gate S(a): r_i ^= x_{i,a} & z_{i,a}; z_{i,a} ^= x_{i,a}."""
         self._validate_qubit(a)
         n2 = 2 * self.num_qubits
-        xa = self.x[:n2, a]
-        za = self.z[:n2, a]
-        self.r[:n2] ^= (xa & za)
-        self.z[:n2, a] ^= xa
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        mask = np.uint64(1) << bit
+        xc = self._x[:n2, w]
+        zc = self._z[:n2, w]
+        self._r[:n2] ^= (((xc & zc) >> bit) & np.uint64(1)).astype(np.uint8)
+        zc ^= (xc & mask)
         self.clifford_gate_count += 1
 
     s = apply_s
@@ -139,10 +213,13 @@ class StabilizerTableau:
         """Inverse Phase gate S^dagger(a): r_i ^= x_{i,a} & (1 ^ z_{i,a}); z_{i,a} ^= x_{i,a}."""
         self._validate_qubit(a)
         n2 = 2 * self.num_qubits
-        xa = self.x[:n2, a]
-        za = self.z[:n2, a]
-        self.r[:n2] ^= (xa & (1 ^ za))
-        self.z[:n2, a] ^= xa
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        mask = np.uint64(1) << bit
+        xc = self._x[:n2, w]
+        zc = self._z[:n2, w]
+        self._r[:n2] ^= (((xc & ~zc) >> bit) & np.uint64(1)).astype(np.uint8)
+        zc ^= (xc & mask)
         self.clifford_gate_count += 1
 
     sdg = apply_sdg
@@ -151,14 +228,18 @@ class StabilizerTableau:
         """Pauli-X gate X(a): r_i ^= z_{i,a}."""
         self._validate_qubit(a)
         n2 = 2 * self.num_qubits
-        self.r[:n2] ^= self.z[:n2, a]
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        self._r[:n2] ^= ((self._z[:n2, w] >> bit) & np.uint64(1)).astype(np.uint8)
         self.clifford_gate_count += 1
 
     def apply_y(self, a: int) -> None:
         """Pauli-Y gate Y(a): r_i ^= x_{i,a} ^ z_{i,a}."""
         self._validate_qubit(a)
         n2 = 2 * self.num_qubits
-        self.r[:n2] ^= (self.x[:n2, a] ^ self.z[:n2, a])
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        self._r[:n2] ^= (((self._x[:n2, w] ^ self._z[:n2, w]) >> bit) & np.uint64(1)).astype(np.uint8)
         self.clifford_gate_count += 1
 
     y = apply_y
@@ -167,7 +248,9 @@ class StabilizerTableau:
         """Pauli-Z gate Z(a): r_i ^= x_{i,a}."""
         self._validate_qubit(a)
         n2 = 2 * self.num_qubits
-        self.r[:n2] ^= self.x[:n2, a]
+        w = a >> 6
+        bit = np.uint64(a & 63)
+        self._r[:n2] ^= ((self._x[:n2, w] >> bit) & np.uint64(1)).astype(np.uint8)
         self.clifford_gate_count += 1
 
     def apply_sx(self, a: int) -> None:
@@ -200,14 +283,17 @@ class StabilizerTableau:
         if a == b:
             raise ValueError("Control and target qubits for CX must be distinct.")
         n2 = 2 * self.num_qubits
-        xa = self.x[:n2, a]
-        za = self.z[:n2, a]
-        xb = self.x[:n2, b]
-        zb = self.z[:n2, b]
+        wa, ba = a >> 6, np.uint64(a & 63)
+        wb, bb = b >> 6, np.uint64(b & 63)
 
-        self.r[:n2] ^= (xa & zb & (xb ^ za ^ 1))
-        self.x[:n2, b] ^= xa
-        self.z[:n2, a] ^= zb
+        xa = (self._x[:n2, wa] >> ba) & np.uint64(1)
+        za = (self._z[:n2, wa] >> ba) & np.uint64(1)
+        xb = (self._x[:n2, wb] >> bb) & np.uint64(1)
+        zb = (self._z[:n2, wb] >> bb) & np.uint64(1)
+
+        self._r[:n2] ^= (xa & zb & (xb ^ za ^ np.uint64(1))).astype(np.uint8)
+        self._x[:n2, wb] ^= (xa << bb)
+        self._z[:n2, wa] ^= (zb << ba)
         self.clifford_gate_count += 1
 
     cx = apply_cx
@@ -239,20 +325,27 @@ class StabilizerTableau:
     cy = apply_cy
 
     def apply_swap(self, a: int, b: int) -> None:
-        """SWAP gate SWAP(a, b): swap columns a and b in both X and Z."""
+        """SWAP gate SWAP(a, b): swap bit columns a and b in both X and Z."""
         self._validate_qubit(a)
         self._validate_qubit(b)
         if a == b:
             self.clifford_gate_count += 1
             return
         n2 = 2 * self.num_qubits
-        x_tmp = self.x[:n2, a].copy()
-        self.x[:n2, a] = self.x[:n2, b]
-        self.x[:n2, b] = x_tmp
+        wa, ba = a >> 6, np.uint64(a & 63)
+        wb, bb = b >> 6, np.uint64(b & 63)
 
-        z_tmp = self.z[:n2, a].copy()
-        self.z[:n2, a] = self.z[:n2, b]
-        self.z[:n2, b] = z_tmp
+        xa = (self._x[:n2, wa] >> ba) & np.uint64(1)
+        xb = (self._x[:n2, wb] >> bb) & np.uint64(1)
+        dx = xa ^ xb
+        self._x[:n2, wa] ^= (dx << ba)
+        self._x[:n2, wb] ^= (dx << bb)
+
+        za = (self._z[:n2, wa] >> ba) & np.uint64(1)
+        zb = (self._z[:n2, wb] >> bb) & np.uint64(1)
+        dz = za ^ zb
+        self._z[:n2, wa] ^= (dz << ba)
+        self._z[:n2, wb] ^= (dz << bb)
         self.clifford_gate_count += 1
 
     swap = apply_swap
@@ -376,73 +469,92 @@ class StabilizerTableau:
             + ((1 - x1_i) & z1_i) * x2_i * (1 - 2 * z2_i)
         )
 
+    @staticmethod
+    def _phase_sum_packed(
+        x1: np.ndarray, z1: np.ndarray, x2: np.ndarray, z2: np.ndarray
+    ) -> np.ndarray:
+        """
+        Compute sum_j g(x1_j, z1_j, x2_j, z2_j) across bit-packed uint64 words along axis=-1
+        using branchless bitwise Pauli multiplication masks and 64-bit popcount.
+
+        Unused padding bits (where x1=z1=x2=z2=0) contribute 0 identically.
+        """
+        a = x1 & z2
+        b = z1 & x2
+        anti = a ^ b
+        pos = (a & ~b & (x2 ^ z1)) | (~a & b & ~(x1 ^ z2))
+        pos_cnt = np.sum(_popcount_u64(pos), axis=-1, dtype=np.int64)
+        anti_cnt = np.sum(_popcount_u64(anti), axis=-1, dtype=np.int64)
+        return (2 * pos_cnt - anti_cnt)
+
     def rowsum(self, h: int, i: int) -> None:
         """
         Multiply Pauli row h on the left by Pauli row i (R_h <- R_i * R_h),
         updating the phase bit r_h in accordance with Aaronson-Gottesman (2004):
             2*r_h + 2*r_i + sum_j g(x_{i,j}, z_{i,j}, x_{h,j}, z_{h,j}) (mod 4).
         """
-        g = self._phase_exponent_g(self.x[i], self.z[i], self.x[h], self.z[h])
-        total_phase = (2 * int(self.r[h]) + 2 * int(self.r[i]) + int(np.sum(g))) % 4
-        self.r[h] = 1 if total_phase == 2 else 0
-        self.x[h] ^= self.x[i]
-        self.z[h] ^= self.z[i]
+        g_sum = int(self._phase_sum_packed(self._x[i], self._z[i], self._x[h], self._z[h]))
+        total_phase = (2 * int(self._r[h]) + 2 * int(self._r[i]) + g_sum) % 4
+        self._r[h] = 1 if total_phase == 2 else 0
+        self._x[h] ^= self._x[i]
+        self._z[h] ^= self._z[i]
 
     def _rowsum_batch(self, rows_h: np.ndarray, i: int) -> None:
-        """Vectorized rowsum applying row i to multiple target rows rows_h simultaneously."""
+        """Vectorized word-parallel rowsum applying row i to multiple target rows simultaneously."""
         if len(rows_h) == 0:
             return
-        g = self._phase_exponent_g(
-            self.x[i][None, :], self.z[i][None, :], self.x[rows_h], self.z[rows_h]
+        g_sums = self._phase_sum_packed(
+            self._x[i][None, :], self._z[i][None, :], self._x[rows_h], self._z[rows_h]
         )
         total_phase = (
-            2 * self.r[rows_h].astype(np.int32)
-            + 2 * int(self.r[i])
-            + np.sum(g, axis=1)
+            2 * self._r[rows_h].astype(np.int64)
+            + 2 * int(self._r[i])
+            + g_sums
         ) % 4
-        self.r[rows_h] = (total_phase == 2).astype(np.uint8)
-        self.x[rows_h] ^= self.x[i][None, :]
-        self.z[rows_h] ^= self.z[i][None, :]
+        self._r[rows_h] = (total_phase == 2).astype(np.uint8)
+        self._x[rows_h] ^= self._x[i][None, :]
+        self._z[rows_h] ^= self._z[i][None, :]
 
     def _deterministic_outcome(self, a: int) -> int:
         """
         Compute the deterministic measurement outcome for qubit a using the
-        scratchpad row 2n and vectorized prefix-XOR accumulation of rowsum.
+        scratchpad row 2n and vectorized uint64 prefix-XOR accumulation of rowsum.
         """
         n = self.num_qubits
-        active_destab = np.nonzero(self.x[:n, a])[0]
+        w = a >> 6
+        mask = np.uint64(1) << np.uint64(a & 63)
+        active_destab = np.nonzero(self._x[:n, w] & mask)[0]
         if len(active_destab) == 0:
-            self.x[2 * n].fill(0)
-            self.z[2 * n].fill(0)
-            self.r[2 * n] = 0
+            self._x[2 * n].fill(0)
+            self._z[2 * n].fill(0)
+            self._r[2 * n] = 0
             return 0
 
         stab_rows = active_destab + n
         if len(stab_rows) == 1:
             row_idx = int(stab_rows[0])
-            self.x[2 * n] = self.x[row_idx]
-            self.z[2 * n] = self.z[row_idx]
-            self.r[2 * n] = self.r[row_idx]
-            return int(self.r[2 * n])
+            self._x[2 * n] = self._x[row_idx]
+            self._z[2 * n] = self._z[row_idx]
+            self._r[2 * n] = self._r[row_idx]
+            return int(self._r[2 * n])
 
-        # Vectorized prefix-XOR across stab_rows to evaluate all sequential rowsums at once
-        x_seq = self.x[stab_rows]
-        z_seq = self.z[stab_rows]
-        x_cum = np.cumsum(x_seq, axis=0, dtype=np.int32) & 1
-        z_cum = np.cumsum(z_seq, axis=0, dtype=np.int32) & 1
+        # Vectorized 64-bit word-parallel prefix-XOR across stab_rows
+        x_seq = self._x[stab_rows]
+        z_seq = self._z[stab_rows]
+        x_cum = np.bitwise_xor.accumulate(x_seq, axis=0)
+        z_cum = np.bitwise_xor.accumulate(z_seq, axis=0)
 
-        # At step m >= 1, the scratchpad before multiplying stab_rows[m] holds x_cum[m-1], z_cum[m-1]
-        g_matrix = self._phase_exponent_g(
+        g_sums = self._phase_sum_packed(
             x_seq[1:], z_seq[1:], x_cum[:-1], z_cum[:-1]
         )
         total_phase = (
-            2 * int(np.sum(self.r[stab_rows])) + int(np.sum(g_matrix))
+            2 * int(np.sum(self._r[stab_rows])) + int(np.sum(g_sums))
         ) % 4
         outcome = 1 if total_phase == 2 else 0
 
-        self.x[2 * n] = x_cum[-1].astype(np.uint8)
-        self.z[2 * n] = z_cum[-1].astype(np.uint8)
-        self.r[2 * n] = outcome
+        self._x[2 * n] = x_cum[-1]
+        self._z[2 * n] = z_cum[-1]
+        self._r[2 * n] = outcome
         return outcome
 
     def measure(self, a: int, rng: Optional[np.random.Generator] = None) -> int:
@@ -461,25 +573,27 @@ class StabilizerTableau:
             rng = np.random.default_rng()
 
         n = self.num_qubits
-        p_candidates = np.nonzero(self.x[n:2 * n, a])[0]
+        w = a >> 6
+        mask = np.uint64(1) << np.uint64(a & 63)
+        p_candidates = np.nonzero(self._x[n:2 * n, w] & mask)[0]
 
         if len(p_candidates) > 0:
             # Case I: Indeterministic measurement outcome
             p = int(p_candidates[0]) + n
-            all_rows = np.nonzero(self.x[:2 * n, a])[0]
+            all_rows = np.nonzero(self._x[:2 * n, w] & mask)[0]
             other_rows = all_rows[all_rows != p]
             if len(other_rows) > 0:
                 self._rowsum_batch(other_rows, p)
 
-            self.x[p - n] = self.x[p]
-            self.z[p - n] = self.z[p]
-            self.r[p - n] = self.r[p]
+            self._x[p - n] = self._x[p]
+            self._z[p - n] = self._z[p]
+            self._r[p - n] = self._r[p]
 
-            self.x[p].fill(0)
-            self.z[p].fill(0)
-            self.z[p, a] = 1
+            self._x[p].fill(0)
+            self._z[p].fill(0)
+            self._z[p, w] = mask
             outcome = int(rng.integers(0, 2))
-            self.r[p] = outcome
+            self._r[p] = outcome
             return outcome
         else:
             # Case II: Deterministic measurement outcome
@@ -542,7 +656,7 @@ class StabilizerTableau:
             c_len = n
 
         # Phase matrix R of shape (2*n, shots) for parallel shot evolution
-        R_ideal = np.repeat(work.r[:2 * n, None], shots, axis=1)
+        R_ideal = np.repeat(work._r[:2 * n, None], shots, axis=1)
         if initial_r_matrix is not None:
             R = np.asarray(initial_r_matrix[:2 * n, :], dtype=np.uint8).copy()
         else:
@@ -552,35 +666,37 @@ class StabilizerTableau:
         ideal_outcomes: Dict[int, np.ndarray] = {}
 
         for a in measure_qubits:
-            p_candidates = np.nonzero(work.x[n:2 * n, a])[0]
+            w = a >> 6
+            mask = np.uint64(1) << np.uint64(a & 63)
+            p_candidates = np.nonzero(work._x[n:2 * n, w] & mask)[0]
             if len(p_candidates) > 0:
                 p = int(p_candidates[0]) + n
-                all_rows = np.nonzero(work.x[:2 * n, a])[0]
+                all_rows = np.nonzero(work._x[:2 * n, w] & mask)[0]
                 other_rows = all_rows[(all_rows != p) & (all_rows != (p - n))]
 
                 if len(other_rows) > 0:
-                    g = work._phase_exponent_g(
-                        work.x[p][None, :],
-                        work.z[p][None, :],
-                        work.x[other_rows],
-                        work.z[other_rows]
+                    g_sums = work._phase_sum_packed(
+                        work._x[p][None, :],
+                        work._z[p][None, :],
+                        work._x[other_rows],
+                        work._z[other_rows]
                     )
-                    g_bit = ((np.sum(g, axis=1) // 2) & 1).astype(np.uint8)
+                    g_bit = ((g_sums >> 1) & 1).astype(np.uint8)
                     R[other_rows, :] ^= R[p, None, :] ^ g_bit[:, None]
                     if return_coupled_fidelity:
                         R_ideal[other_rows, :] ^= R_ideal[p, None, :] ^ g_bit[:, None]
-                    work.x[other_rows] ^= work.x[p][None, :]
-                    work.z[other_rows] ^= work.z[p][None, :]
+                    work._x[other_rows] ^= work._x[p][None, :]
+                    work._z[other_rows] ^= work._z[p][None, :]
 
-                work.x[p - n] = work.x[p]
-                work.z[p - n] = work.z[p]
+                work._x[p - n] = work._x[p]
+                work._z[p - n] = work._z[p]
                 R[p - n, :] = R[p, :]
                 if return_coupled_fidelity:
                     R_ideal[p - n, :] = R_ideal[p, :]
 
-                work.x[p].fill(0)
-                work.z[p].fill(0)
-                work.z[p, a] = 1
+                work._x[p].fill(0)
+                work._z[p].fill(0)
+                work._z[p, w] = mask
 
                 outcomes_a = rng.integers(0, 2, size=shots, dtype=np.uint8)
                 R[p, :] = outcomes_a
@@ -589,7 +705,7 @@ class StabilizerTableau:
                     R_ideal[p, :] = outcomes_a
                     ideal_outcomes[a] = outcomes_a.copy()
             else:
-                active_destab = np.nonzero(work.x[:n, a])[0]
+                active_destab = np.nonzero(work._x[:n, w] & mask)[0]
                 if len(active_destab) == 0:
                     qubit_outcomes[a] = np.zeros(shots, dtype=np.uint8)
                     if return_coupled_fidelity:
@@ -601,14 +717,14 @@ class StabilizerTableau:
                         if return_coupled_fidelity:
                             ideal_outcomes[a] = R_ideal[stab_rows[0], :].copy()
                     else:
-                        x_seq = work.x[stab_rows]
-                        z_seq = work.z[stab_rows]
-                        x_cum = np.cumsum(x_seq, axis=0, dtype=np.int32) & 1
-                        z_cum = np.cumsum(z_seq, axis=0, dtype=np.int32) & 1
-                        g_matrix = work._phase_exponent_g(
+                        x_seq = work._x[stab_rows]
+                        z_seq = work._z[stab_rows]
+                        x_cum = np.bitwise_xor.accumulate(x_seq, axis=0)
+                        z_cum = np.bitwise_xor.accumulate(z_seq, axis=0)
+                        g_sums = work._phase_sum_packed(
                             x_seq[1:], z_seq[1:], x_cum[:-1], z_cum[:-1]
                         )
-                        g_det_bit = int((np.sum(g_matrix) // 2) & 1)
+                        g_det_bit = int((int(np.sum(g_sums)) >> 1) & 1)
                         r_xor = np.bitwise_xor.reduce(R[stab_rows, :], axis=0)
                         qubit_outcomes[a] = r_xor ^ g_det_bit
                         if return_coupled_fidelity:
@@ -806,7 +922,8 @@ def calculate_stabilizer_ram_savings(num_qubits: int, tableau_memory_bytes: Opti
         Dict[str, Any]: RAM comparison metrics.
     """
     if tableau_memory_bytes is None:
-        tableau_memory_bytes = (2 * num_qubits + 1) * (2 * num_qubits + 1)
+        num_words = (num_qubits + 63) // 64
+        tableau_memory_bytes = (2 * num_qubits + 1) * (num_words * 16 + 1)
     statevector_ram_est_int = (1 << num_qubits) * 16
     # Prevent IEEE 754 float64 overflow for extreme qubit counts (n >= 1020)
     if num_qubits < 1000:
@@ -1047,9 +1164,9 @@ def simulate_stabilizer(
             R = np.zeros((n2, shots), dtype=np.uint8)
 
             for name, q_idx, params in unitary_ops:
-                r_prev = tableau.r[:n2].copy()
+                r_prev = tableau._r[:n2].copy()
                 tableau.apply_gate(name, q_idx, params)
-                delta_r = tableau.r[:n2] ^ r_prev
+                delta_r = tableau._r[:n2] ^ r_prev
                 R ^= delta_r[:, None]
 
                 if len(q_idx) == 1 and p_1q > 0.0:
@@ -1062,8 +1179,10 @@ def simulate_stabilizer(
                         # X: [0, p/3) -> flips z; Y: [p/3, 2p/3) -> flips x^z; Z: [2p/3, p) -> flips x
                         mask_z = (u < (2.0 * p_1q / 3.0)).astype(np.uint8)
                         mask_x = ((u >= (p_1q / 3.0)) & err_mask).astype(np.uint8)
-                        R ^= (tableau.z[:n2, q, None] & mask_z[None, :]) ^ (
-                            tableau.x[:n2, q, None] & mask_x[None, :]
+                        z_col = tableau.get_z_column(q, n2)
+                        x_col = tableau.get_x_column(q, n2)
+                        R ^= (z_col[:, None] & mask_z[None, :]) ^ (
+                            x_col[:, None] & mask_x[None, :]
                         )
                 elif len(q_idx) == 2 and p_2q > 0.0:
                     q0, q1 = q_idx[0], q_idx[1]
@@ -1078,11 +1197,15 @@ def simulate_stabilizer(
                         b1 = (k >> 1) & 1
                         b2 = (k >> 2) & 1
                         b3 = (k >> 3) & 1
-                        R ^= (tableau.z[:n2, q0, None] & b0[None, :]) ^ (
-                            tableau.x[:n2, q0, None] & b1[None, :]
+                        z_col0 = tableau.get_z_column(q0, n2)
+                        x_col0 = tableau.get_x_column(q0, n2)
+                        z_col1 = tableau.get_z_column(q1, n2)
+                        x_col1 = tableau.get_x_column(q1, n2)
+                        R ^= (z_col0[:, None] & b0[None, :]) ^ (
+                            x_col0[:, None] & b1[None, :]
                         )
-                        R ^= (tableau.z[:n2, q1, None] & b2[None, :]) ^ (
-                            tableau.x[:n2, q1, None] & b3[None, :]
+                        R ^= (z_col1[:, None] & b2[None, :]) ^ (
+                            x_col1[:, None] & b3[None, :]
                         )
 
             meas_seed = int(rng.integers(0, 2**31 - 1))

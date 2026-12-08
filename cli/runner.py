@@ -15,7 +15,9 @@ from src.engine.circuits import (
     profile_parameter_binding,
     generate_qaoa_circuit,
     generate_quantum_volume_circuit,
-    calculate_heavy_output_probability
+    calculate_heavy_output_probability,
+    generate_repetition_code_circuit,
+    generate_surface_code_circuit
 )
 from src.engine.simulator import run_simulation
 from src.engine.mps import calculate_mps_ram_savings
@@ -131,6 +133,18 @@ def run_single_simulation(
     elif workload_type == "qv":
         qv_qubits = max(2, qubits)
         circuit = generate_quantum_volume_circuit(qv_qubits, depth=depth if depth is not None else qv_qubits)
+    elif workload_type == "qec_rep":
+        rep_dist = max(3, (qubits + 1) // 2)
+        rep_rounds = 1
+        circuit = generate_repetition_code_circuit(distance=rep_dist, rounds=rep_rounds)
+        qubits = circuit.num_qubits
+    elif workload_type == "qec_surface":
+        # Map requested qubit budget to nearest odd code distance d >= 3 where n = 2*d^2 - 1
+        d_est = max(3, int(round(((max(17, qubits) + 1) / 2.0) ** 0.5)))
+        if d_est % 2 == 0:
+            d_est = max(3, d_est - 1)
+        circuit = generate_surface_code_circuit(distance=d_est, rounds=1)
+        qubits = circuit.num_qubits
     else:
         circuit = generate_qft_circuit(qubits)
 

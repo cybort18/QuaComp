@@ -413,3 +413,192 @@ def calculate_heavy_output_probability(
         "qv_threshold": round(2.0 / 3.0, 4),
         "qv_certified": qv_success
     }
+
+
+def generate_repetition_code_circuit(
+    distance: int = 5,
+    rounds: int = 1,
+    initial_logical_state: int = 0
+) -> QuantumCircuit:
+    """
+    Generate a 1D bit-flip repetition code syndrome extraction circuit [[d, 1, d]].
+
+    Layout:
+        - Data qubits: indices 0 .. d - 1
+        - Ancilla parity-check qubits: indices d .. 2d - 2 (checking Z_i Z_{i+1})
+        - Total qubits: 2d - 1
+        - Classical syndrome register: (d - 1) * rounds bits
+
+    This circuit is purely Clifford and routes automatically to the O(n^2) bit-packed
+    Stabilizer Tableau engine, enabling noiseless and noisy QEC syndrome benchmarking
+    at 100-1,000+ qubits.
+
+    Args:
+        distance (int): Code distance d >= 2 (number of data qubits).
+        rounds (int): Number of syndrome extraction rounds (>= 1).
+        initial_logical_state (int): Logical computational state to prepare (0 or 1).
+
+    Returns:
+        QuantumCircuit: Clifford QEC repetition-code syndrome extraction circuit.
+    """
+    if not isinstance(distance, int) or isinstance(distance, bool):
+        raise TypeError("distance must be an integer.")
+    if not isinstance(rounds, int) or isinstance(rounds, bool):
+        raise TypeError("rounds must be an integer.")
+    if distance < 2:
+        raise ValueError("distance must be >= 2.")
+    if rounds < 1:
+        raise ValueError("rounds must be >= 1.")
+    if initial_logical_state not in (0, 1):
+        raise ValueError("initial_logical_state must be 0 or 1.")
+
+    n_data = distance
+    n_anc = distance - 1
+    total_qubits = n_data + n_anc
+    total_clbits = n_anc * rounds
+
+    qc = QuantumCircuit(total_qubits, total_clbits, name=f"QEC_Repetition_d{distance}_r{rounds}")
+
+    if initial_logical_state == 1:
+        for q in range(n_data):
+            qc.x(q)
+
+    for r_idx in range(rounds):
+        if r_idx > 0:
+            for a in range(n_anc):
+                qc.reset(n_data + a)
+        # Simultaneous parity-check layer 1: CX(data_i, anc_i)
+        for a in range(n_anc):
+            qc.cx(a, n_data + a)
+        # Simultaneous parity-check layer 2: CX(data_{i+1}, anc_i)
+        for a in range(n_anc):
+            qc.cx(a + 1, n_data + a)
+        # Measure syndrome ancillas for this round
+        c_offset = r_idx * n_anc
+        for a in range(n_anc):
+            qc.measure(n_data + a, c_offset + a)
+
+    return qc
+
+
+def get_rotated_surface_code_stabilizers(distance: int) -> Tuple[List[List[int]], List[List[int]]]:
+    """
+    Construct the X-type and Z-type stabilizer plaquette supports for a distance-d
+    rotated planar surface code [[d^2, 1, d]] on a d x d data qubit lattice.
+
+    Data qubits are indexed row-major as q = r * d + c (0 <= r, c < d).
+    Returns:
+        Tuple[List[List[int]], List[List[int]]]: (x_plaquettes, z_plaquettes),
+            each containing (d^2 - 1) / 2 stabilizers ordered in a hook-error-free
+            4-step CNOT schedule (NW/NE/SW/SE for Z, NW/SW/NE/SE for X).
+    """
+    if not isinstance(distance, int) or isinstance(distance, bool):
+        raise TypeError("distance must be an integer.")
+    if distance < 3 or distance % 2 == 0:
+        raise ValueError("Rotated surface code distance must be an odd integer >= 3 (e.g., 3, 5, 7).")
+
+    d = distance
+
+    def _idx(r: int, c: int) -> int:
+        return r * d + c
+
+    x_plaquettes: List[List[int]] = []
+    z_plaquettes: List[List[int]] = []
+
+    # Bulk weight-4 checkerboard plaquettes
+    for r in range(d - 1):
+        for c in range(d - 1):
+            nw = _idx(r, c)
+            ne = _idx(r, c + 1)
+            sw = _idx(r + 1, c)
+            se = _idx(r + 1, c + 1)
+            if (r + c) % 2 == 0:
+                # Z-plaquette: NW -> NE -> SW -> SE
+                z_plaquettes.append([nw, ne, sw, se])
+            else:
+                # X-plaquette: NW -> SW -> NE -> SE (orthogonal schedule avoids hook errors)
+                x_plaquettes.append([nw, sw, ne, se])
+
+    # Top boundary weight-2 X-plaquettes (above even-parity Z bulk plaquettes)
+    for c in range(0, d - 1, 2):
+        x_plaquettes.append([_idx(0, c), _idx(0, c + 1)])
+
+    # Bottom boundary weight-2 X-plaquettes (below even-parity Z bulk plaquettes at r = d - 2)
+    for c in range(1, d - 1, 2):
+        x_plaquettes.append([_idx(d - 1, c), _idx(d - 1, c + 1)])
+
+    # Left boundary weight-2 Z-plaquettes (left of odd-parity X bulk plaquettes)
+    for r in range(1, d - 1, 2):
+        z_plaquettes.append([_idx(r, 0), _idx(r + 1, 0)])
+
+    # Right boundary weight-2 Z-plaquettes (right of odd-parity X bulk plaquettes at c = d - 2)
+    for r in range(0, d - 1, 2):
+        z_plaquettes.append([_idx(r, d - 1), _idx(r + 1, d - 1)])
+
+    return x_plaquettes, z_plaquettes
+
+
+def generate_surface_code_circuit(distance: int = 3, rounds: int = 1) -> QuantumCircuit:
+    """
+    Generate a distance-d rotated planar surface code [[d^2, 1, d]] syndrome
+    extraction circuit using 2*d^2 - 1 qubits (d^2 data + d^2 - 1 measure ancillas).
+
+    Qubit layout:
+        - Data qubits: 0 .. d^2 - 1
+        - X-syndrome ancillas: d^2 .. d^2 + (d^2 - 1)//2 - 1
+        - Z-syndrome ancillas: d^2 + (d^2 - 1)//2 .. 2*d^2 - 2
+
+    Because all X and Z stabilizers pairwise commute and use only Clifford gates
+    (H, CX, reset, measure), this workload benchmarks 2D topological QEC memory
+    cycles up to distance d = 23 (1,057 qubits) on the bit-packed Stabilizer engine.
+
+    Args:
+        distance (int): Odd code distance d >= 3 (d=3 -> 17q, d=5 -> 49q, d=7 -> 97q).
+        rounds (int): Number of syndrome extraction cycles (>= 1).
+
+    Returns:
+        QuantumCircuit: Clifford rotated surface code syndrome extraction circuit.
+    """
+    if not isinstance(rounds, int) or isinstance(rounds, bool):
+        raise TypeError("rounds must be an integer.")
+    if rounds < 1:
+        raise ValueError("rounds must be >= 1.")
+
+    x_plaquettes, z_plaquettes = get_rotated_surface_code_stabilizers(distance)
+    n_data = distance * distance
+    n_x = len(x_plaquettes)
+    n_z = len(z_plaquettes)
+    n_anc = n_x + n_z
+    total_qubits = n_data + n_anc
+    total_clbits = n_anc * rounds
+
+    qc = QuantumCircuit(total_qubits, total_clbits, name=f"QEC_Surface_d{distance}_r{rounds}")
+
+    for r_idx in range(rounds):
+        if r_idx > 0:
+            for a in range(n_anc):
+                qc.reset(n_data + a)
+
+        # Prepare X-type ancillas in |+>
+        for xi in range(n_x):
+            qc.h(n_data + xi)
+
+        # 4-step parallel entangling schedule across X and Z plaquettes
+        for step in range(4):
+            for xi, support in enumerate(x_plaquettes):
+                if step < len(support):
+                    qc.cx(n_data + xi, support[step])
+            for zi, support in enumerate(z_plaquettes):
+                if step < len(support):
+                    qc.cx(support[step], n_data + n_x + zi)
+
+        # Rotate X-type ancillas back to Z basis
+        for xi in range(n_x):
+            qc.h(n_data + xi)
+
+        # Measure all syndrome ancillas for this cycle
+        c_offset = r_idx * n_anc
+        for a in range(n_anc):
+            qc.measure(n_data + a, c_offset + a)
+
+    return qc

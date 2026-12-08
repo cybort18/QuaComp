@@ -548,10 +548,68 @@ def calculate_bipartite_entropy(
     }
 
 
+def gf2_rank_packed(packed_matrix: np.ndarray, num_cols: Optional[int] = None) -> int:
+    """
+    Compute the exact rank of a bit-packed uint64 binary matrix over GF(2)
+    using 64-bit word-parallel row-echelon Gaussian elimination in
+    O(rows * cols * min(rows, cols) / 64) word operations.
+
+    Args:
+        packed_matrix (np.ndarray): 2D uint64 array of shape (num_rows, num_words).
+        num_cols (Optional[int]): Active bit column count (defaults to num_words * 64).
+
+    Returns:
+        int: Exact matrix rank over GF(2).
+    """
+    mat = np.asarray(packed_matrix, dtype=np.uint64).copy()
+    if mat.ndim != 2 or mat.size == 0:
+        return 0
+
+    num_rows, num_words = mat.shape
+    total_cols = (num_words * 64) if num_cols is None else min(int(num_cols), num_words * 64)
+    rank = 0
+
+    for w in range(num_words):
+        if rank >= num_rows:
+            break
+        max_bit = min(64, total_cols - (w << 6))
+        if max_bit <= 0:
+            break
+
+        word_or = int(np.bitwise_or.reduce(mat[rank:, w]))
+        if max_bit < 64:
+            word_or &= (1 << max_bit) - 1
+        if word_or == 0:
+            continue
+
+        rem_bits = word_or
+        while rem_bits and rank < num_rows:
+            lsb = rem_bits & -rem_bits
+            rem_bits ^= lsb
+            mask = np.uint64(lsb)
+
+            pivot_candidates = np.nonzero(mat[rank:, w] & mask)[0]
+            if len(pivot_candidates) == 0:
+                continue
+            pivot_row = rank + int(pivot_candidates[0])
+            if pivot_row != rank:
+                tmp = mat[rank].copy()
+                mat[rank] = mat[pivot_row]
+                mat[pivot_row] = tmp
+
+            below = np.nonzero(mat[rank + 1:, w] & mask)[0]
+            if len(below) > 0:
+                mat[below + (rank + 1)] ^= mat[rank]
+            rank += 1
+
+    return rank
+
+
 def gf2_rank(binary_matrix: np.ndarray) -> int:
     """
     Compute the exact rank of a 2D binary matrix over the finite field GF(2)
-    using row-echelon Gaussian elimination modulo 2 in O(rows * cols * min(rows, cols)).
+    by bit-packing rows into uint64 words and running 64-bit word-parallel
+    Gaussian elimination modulo 2.
 
     Args:
         binary_matrix (np.ndarray): 2D binary array (entries in {0, 1}).
@@ -559,30 +617,20 @@ def gf2_rank(binary_matrix: np.ndarray) -> int:
     Returns:
         int: Rank over GF(2).
     """
-    mat = (np.asarray(binary_matrix, dtype=np.uint8) & 1).copy()
+    mat = (np.asarray(binary_matrix, dtype=np.uint8) & 1)
     if mat.ndim != 2 or mat.size == 0:
         return 0
 
     num_rows, num_cols = mat.shape
-    rank = 0
-    for col in range(num_cols):
-        if rank >= num_rows:
-            break
-        # Find pivot row at or below `rank` with a 1 in column `col`
-        pivot_candidates = np.nonzero(mat[rank:, col])[0]
-        if len(pivot_candidates) == 0:
-            continue
-        pivot_row = rank + int(pivot_candidates[0])
-        if pivot_row != rank:
-            mat[[rank, pivot_row]] = mat[[pivot_row, rank]]
+    num_words = (num_cols + 63) // 64
+    pad_cols = num_words * 64 - num_cols
+    if pad_cols > 0:
+        mat_padded = np.pad(mat, ((0, 0), (0, pad_cols)), mode="constant")
+    else:
+        mat_padded = np.ascontiguousarray(mat)
 
-        # Eliminate all other 1s below the pivot in column `col`
-        below_rows = np.nonzero(mat[rank + 1:, col])[0] + (rank + 1)
-        if len(below_rows) > 0:
-            mat[below_rows] ^= mat[rank]
-        rank += 1
-
-    return rank
+    packed = np.packbits(mat_padded, axis=1, bitorder="little").view("<u8").astype(np.uint64, copy=False)
+    return gf2_rank_packed(packed, num_cols=num_cols)
 
 
 def calculate_mps_entanglement_entropy(
@@ -705,11 +753,16 @@ def calculate_stabilizer_entanglement_entropy(
     if len(set_a) == 0 or len(b_qubits) == 0:
         return 0.0
 
-    # Restrict stabilizer generator rows (n .. 2n - 1) to columns in complement subsystem B
-    x_b = tab.x[n:2 * n, b_qubits]
-    z_b = tab.z[n:2 * n, b_qubits]
-    m_b = np.hstack([x_b, z_b])
+    # Restrict bit-packed stabilizer generator rows (n .. 2n - 1) to complement subsystem B.
+    # Zeroing out columns in A preserves exact GF(2) rank while avoiding any uint8 unpacking.
+    b_mask = np.zeros(tab.num_words, dtype=np.uint64)
+    for q in b_qubits:
+        b_mask[q >> 6] |= np.uint64(1) << np.uint64(q & 63)
 
-    r_b = gf2_rank(m_b)
+    x_b_packed = tab.x_packed[n:2 * n] & b_mask[None, :]
+    z_b_packed = tab.z_packed[n:2 * n] & b_mask[None, :]
+    m_b_packed = np.hstack([x_b_packed, z_b_packed])
+
+    r_b = gf2_rank_packed(m_b_packed)
     s_a = max(0, r_b - len(b_qubits))
     return float(s_a)

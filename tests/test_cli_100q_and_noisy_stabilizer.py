@@ -146,7 +146,9 @@ class TestNoisyStabilizerTrajectories:
         assert len(noisy_res["counts"]) > 2
         assert noisy_res["pauli_jump_count"] > 0
         assert 0.0 < noisy_res["noisy_fidelity_estimate"] < 1.0
-        assert noisy_res["tableau_memory_bytes"] == (2 * n + 1) * (2 * n + 1)
+        expected_packed_bytes = (2 * n + 1) * (((n + 63) // 64) * 16 + 1)
+        assert noisy_res["tableau_memory_bytes"] == expected_packed_bytes
+        assert noisy_res["tableau_memory_bytes"] < (2 * n + 1) * (2 * n + 1)
 
 
 class TestObservablesAndEntanglementIntegration:

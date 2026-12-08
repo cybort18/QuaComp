@@ -105,18 +105,40 @@ def expectation_stabilizer(tableau: StabilizerTableau, pauli_str: str) -> float:
     if not np.any(x_p) and not np.any(z_p):
         return 1.0
 
+    # Pack (x_p, z_p) into uint64 words matching StabilizerTableau's bit-packed layout
+    w_count = tableau.num_words
+    pad_len = w_count * 64 - n
+    if pad_len > 0:
+        x_p_pad = np.pad(x_p, (0, pad_len))
+        z_p_pad = np.pad(z_p, (0, pad_len))
+    else:
+        x_p_pad = x_p
+        z_p_pad = z_p
+    x_p_u64 = np.packbits(x_p_pad, bitorder="little").view("<u8").astype(np.uint64, copy=False)
+    z_p_u64 = np.packbits(z_p_pad, bitorder="little").view("<u8").astype(np.uint64, copy=False)
+
+    def _row_parity_u64(words_2d: np.ndarray) -> np.ndarray:
+        w = np.bitwise_xor.reduce(words_2d, axis=1)
+        w ^= w >> np.uint64(32)
+        w ^= w >> np.uint64(16)
+        w ^= w >> np.uint64(8)
+        w ^= w >> np.uint64(4)
+        w ^= w >> np.uint64(2)
+        w ^= w >> np.uint64(1)
+        return w & np.uint64(1)
+
     # Step 1: Check commutation with all stabilizer generators S_k (rows n .. 2n-1)
-    stab_x = tableau.x[n:2 * n, :n]
-    stab_z = tableau.z[n:2 * n, :n]
-    anticomm_stab = np.sum((x_p[None, :] & stab_z) ^ (z_p[None, :] & stab_x), axis=1) & 1
+    stab_x = tableau.x_packed[n:2 * n]
+    stab_z = tableau.z_packed[n:2 * n]
+    anticomm_stab = _row_parity_u64((x_p_u64[None, :] & stab_z) ^ (z_p_u64[None, :] & stab_x))
     if np.any(anticomm_stab):
         return 0.0
 
     # Step 2: P commutes with all stabilizers, so +/- P is in the stabilizer group.
     # Identify destabilizer generators D_i (rows 0 .. n-1) that anticommute with P.
-    destab_x = tableau.x[:n, :n]
-    destab_z = tableau.z[:n, :n]
-    anticomm_destab = np.sum((x_p[None, :] & destab_z) ^ (z_p[None, :] & destab_x), axis=1) & 1
+    destab_x = tableau.x_packed[:n]
+    destab_z = tableau.z_packed[:n]
+    anticomm_destab = _row_parity_u64((x_p_u64[None, :] & destab_z) ^ (z_p_u64[None, :] & destab_x))
     active_indices = np.nonzero(anticomm_destab)[0]
 
     if len(active_indices) == 0:
@@ -127,16 +149,16 @@ def expectation_stabilizer(tableau: StabilizerTableau, pauli_str: str) -> float:
         r_bit = int(tableau.r[stab_rows[0]])
         return -1.0 if r_bit == 1 else 1.0
 
-    # Accumulate product of stab_rows via Aaronson-Gottesman rowsum phase exponent g
-    x_seq = tableau.x[stab_rows, :n]
-    z_seq = tableau.z[stab_rows, :n]
-    x_cum = np.cumsum(x_seq, axis=0, dtype=np.int32) & 1
-    z_cum = np.cumsum(z_seq, axis=0, dtype=np.int32) & 1
-    g_matrix = tableau._phase_exponent_g(
+    # Accumulate product of stab_rows via 64-bit word-parallel prefix-XOR and phase sum
+    x_seq = tableau.x_packed[stab_rows]
+    z_seq = tableau.z_packed[stab_rows]
+    x_cum = np.bitwise_xor.accumulate(x_seq, axis=0)
+    z_cum = np.bitwise_xor.accumulate(z_seq, axis=0)
+    g_sums = tableau._phase_sum_packed(
         x_seq[1:], z_seq[1:], x_cum[:-1], z_cum[:-1]
     )
     total_phase = (
-        2 * int(np.sum(tableau.r[stab_rows])) + int(np.sum(g_matrix))
+        2 * int(np.sum(tableau.r[stab_rows])) + int(np.sum(g_sums))
     ) % 4
     r_bit = 1 if total_phase == 2 else 0
     return -1.0 if r_bit == 1 else 1.0
