@@ -10,14 +10,28 @@ from qiskit.quantum_info import Operator
 try:
     import quacomp_cpp
     HAS_CPP_FUSION = hasattr(quacomp_cpp, "fuse_matrices")
+    HAS_CPP_STATEVECTOR = hasattr(quacomp_cpp, "apply_gate_1q_inplace")
+    HAS_CPP_OPENMP = bool(quacomp_cpp.has_openmp()) if hasattr(quacomp_cpp, "has_openmp") else False
 except (ImportError, AttributeError):
     quacomp_cpp = None
     HAS_CPP_FUSION = False
+    HAS_CPP_STATEVECTOR = False
+    HAS_CPP_OPENMP = False
 
 
 def is_cpp_fusion_available() -> bool:
     """Check whether native C++ gate fusion extension is loaded and active."""
     return HAS_CPP_FUSION
+
+
+def is_cpp_statevector_available() -> bool:
+    """Check whether zero-copy native C++ statevector, MCWF, and Pauli kernels are loaded."""
+    return HAS_CPP_STATEVECTOR
+
+
+def has_cpp_openmp() -> bool:
+    """Check whether the loaded C++ extension was compiled with OpenMP multithreading."""
+    return HAS_CPP_OPENMP
 
 
 def get_fusion_backend() -> str:
@@ -107,7 +121,10 @@ def fuse_matrix_sequence(matrices: List[np.ndarray], force_backend: Optional[str
     
     if use_cpp and quacomp_cpp is not None:
         try:
-            # Convert NumPy arrays to list of nested lists of complex numbers for pybind11
+            if hasattr(quacomp_cpp, "fuse_matrices_numpy"):
+                np_mats = [np.ascontiguousarray(m, dtype=np.complex128) for m in matrices]
+                return np.asarray(quacomp_cpp.fuse_matrices_numpy(np_mats), dtype=np.complex128)
+            # Legacy fallback: nested Python lists for older compiled builds
             mat_lists = [m.tolist() for m in matrices]
             res = quacomp_cpp.fuse_matrices(mat_lists)
             return np.array(res, dtype=np.complex128)

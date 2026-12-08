@@ -35,7 +35,8 @@ def _trajectory_worker_batch(
     batch_shots: int,
     traj_model: Optional[TrajectoryNoiseModel],
     seed_seq: Any,
-    precision: str = "fp64"
+    precision: str = "fp64",
+    use_cpp: bool = True
 ) -> Dict[str, int]:
     """
     Execute a batch of stochastic quantum trajectories independently on a single worker process or thread.
@@ -50,9 +51,9 @@ def _trajectory_worker_batch(
         for name, q_idx, mat in parsed_ops:
             mat_cast = np.asarray(mat, dtype=sv_dtype)
             if len(q_idx) == 1:
-                apply_gate_1q_to_statevector(sv, mat_cast, q_idx[0], num_qubits)
+                apply_gate_1q_to_statevector(sv, mat_cast, q_idx[0], num_qubits, use_cpp=use_cpp)
             elif len(q_idx) == 2:
-                apply_gate_2q_to_statevector(sv, mat_cast, q_idx[0], q_idx[1], num_qubits)
+                apply_gate_2q_to_statevector(sv, mat_cast, q_idx[0], q_idx[1], num_qubits, use_cpp=use_cpp)
             else:
                 raise ValueError(
                     f"Trajectory engine cannot execute operation '{name}' on {len(q_idx)} qubits; "
@@ -74,15 +75,15 @@ def _trajectory_worker_batch(
             for name, q_idx, mat in parsed_ops:
                 mat_cast = np.asarray(mat, dtype=sv_dtype)
                 if len(q_idx) == 1:
-                    apply_gate_1q_to_statevector(sv, mat_cast, q_idx[0], num_qubits)
+                    apply_gate_1q_to_statevector(sv, mat_cast, q_idx[0], num_qubits, use_cpp=use_cpp)
                 elif len(q_idx) == 2:
-                    apply_gate_2q_to_statevector(sv, mat_cast, q_idx[0], q_idx[1], num_qubits)
+                    apply_gate_2q_to_statevector(sv, mat_cast, q_idx[0], q_idx[1], num_qubits, use_cpp=use_cpp)
                 else:
                     raise ValueError(
                         f"Trajectory engine cannot execute operation '{name}' on {len(q_idx)} qubits; "
                         f"only 1-qubit and 2-qubit unitary gates are supported."
                     )
-                traj_model.apply_stochastic_gate_noise(sv, q_idx, name, rng)
+                traj_model.apply_stochastic_gate_noise(sv, q_idx, name, rng, use_cpp=use_cpp)
 
             probs = np.asarray(np.abs(sv) ** 2, dtype=np.float64)
             p_sum = float(np.sum(probs))
@@ -196,7 +197,11 @@ def simulate_trajectories(
     )
 
     basis_gates = ['h', 'x', 'y', 'z', 's', 't', 'rx', 'ry', 'rz', 'cx', 'cz', 'swap', 'u', 'u1', 'u2', 'u3', 'p', 'sx', 'id']
-    tqc = transpile(circ_clean, basis_gates=basis_gates)
+    tqc = transpile(
+        circ_clean,
+        basis_gates=basis_gates,
+        seed_transpiler=(seed if isinstance(seed, int) else 42),
+    )
 
     # Pre-parse instructions once. Operations that cannot be represented as
     # 1-qubit or 2-qubit unitary matrices are rejected with an explicit error:
@@ -266,6 +271,9 @@ def simulate_trajectories(
 
     counts: Dict[str, int] = {}
 
+    from src.engine.fusion import is_cpp_statevector_available, has_cpp_openmp
+    use_cpp_kernels = (str(backend).lower() != "numpy") and is_cpp_statevector_available()
+
     active_be.device_synchronize()
     t0 = time.perf_counter()
 
@@ -273,7 +281,9 @@ def simulate_trajectories(
 
     if shots < 100 or effective_workers <= 1:
         # Serial execution in main thread
-        counts = _trajectory_worker_batch(parsed_ops, num_qubits, shots, traj_model, seed, precision=prec_label)
+        counts = _trajectory_worker_batch(
+            parsed_ops, num_qubits, shots, traj_model, seed, precision=prec_label, use_cpp=use_cpp_kernels
+        )
     else:
         # Parallel execution across worker pool with orthogonal SeedSequence streams
         base_shots = shots // effective_workers
@@ -289,7 +299,10 @@ def simulate_trajectories(
         try:
             with ProcessPoolExecutor(max_workers=actual_workers) as executor:
                 futures = [
-                    executor.submit(_trajectory_worker_batch, parsed_ops, num_qubits, batch_sizes[i], traj_model, child_seeds[i], prec_label)
+                    executor.submit(
+                        _trajectory_worker_batch,
+                        parsed_ops, num_qubits, batch_sizes[i], traj_model, child_seeds[i], prec_label, use_cpp_kernels
+                    )
                     for i in range(actual_workers)
                 ]
                 for fut in as_completed(futures):
@@ -298,7 +311,10 @@ def simulate_trajectories(
             batch_results = []
             with ThreadPoolExecutor(max_workers=actual_workers) as executor:
                 futures = [
-                    executor.submit(_trajectory_worker_batch, parsed_ops, num_qubits, batch_sizes[i], traj_model, child_seeds[i], prec_label)
+                    executor.submit(
+                        _trajectory_worker_batch,
+                        parsed_ops, num_qubits, batch_sizes[i], traj_model, child_seeds[i], prec_label, use_cpp_kernels
+                    )
                     for i in range(actual_workers)
                 ]
                 for fut in as_completed(futures):
@@ -311,6 +327,11 @@ def simulate_trajectories(
     active_be.device_synchronize()
     latency = time.perf_counter() - t0
     saved_ratio = 1 << num_qubits
+    cpp_badge = (
+        "[Engine: C++ Native SIMD/OpenMP]"
+        if (use_cpp_kernels and has_cpp_openmp())
+        else ("[Engine: C++ Native SIMD]" if use_cpp_kernels else None)
+    )
 
     fusion_data = {
         "original_gates": original_gates,
@@ -358,9 +379,9 @@ def simulate_trajectories(
         "workers": effective_workers,
         "precision": prec_label,
         "dtype": str(np.dtype(sv_dtype)),
-        "native_kernel_used": False,
+        "native_kernel_used": bool(use_cpp_kernels),
         "accelerator_backend": active_be.tier_label,
-        "accelerator_badge": None,
+        "accelerator_badge": cpp_badge,
         "fusion_metrics": fusion_data if logical_gates > 0 else None,
         "original_gates": original_gates,
         "logical_gates": logical_gates,
@@ -375,7 +396,7 @@ def simulate_trajectories(
     }
 
 
-def evolve_statevector(circuit: Any, precision: str = "fp64") -> np.ndarray:
+def evolve_statevector(circuit: Any, precision: str = "fp64", use_cpp: bool = True) -> np.ndarray:
     """
     Evolve an n-qubit quantum circuit in-place into a statevector of dtype
     np.complex128 ('fp64') or np.complex64 ('fp32').
@@ -383,6 +404,7 @@ def evolve_statevector(circuit: Any, precision: str = "fp64") -> np.ndarray:
     Args:
         circuit (Any): Qiskit QuantumCircuit, ParsedQASMCircuit, or QASM string/path.
         precision (str): 'fp64' (complex128, 16 bytes/amp) or 'fp32' (complex64, 8 bytes/amp).
+        use_cpp (bool): Dispatch to zero-copy native C++ kernels when available (default True).
 
     Returns:
         np.ndarray: Statevector array of length 2^n with dtype complex128 or complex64.
@@ -408,7 +430,12 @@ def evolve_statevector(circuit: Any, precision: str = "fp64") -> np.ndarray:
         circ_clean.remove_final_measurements(inplace=True)
 
     basis_gates = ['h', 'x', 'y', 'z', 's', 't', 'rx', 'ry', 'rz', 'cx', 'cz', 'swap', 'u', 'u1', 'u2', 'u3', 'p', 'sx', 'id']
-    tqc = transpile(circ_clean, basis_gates=basis_gates)
+    tqc = transpile(
+        circ_clean,
+        basis_gates=basis_gates,
+        optimization_level=0,
+        seed_transpiler=42,
+    )
 
     sv = np.zeros(1 << num_qubits, dtype=sv_dtype)
     sv[0] = 1.0 + 0.0j
@@ -420,11 +447,14 @@ def evolve_statevector(circuit: Any, precision: str = "fp64") -> np.ndarray:
         q_idx = [tqc.find_bit(q).index for q in inst.qubits]
         mat = np.asarray(op.to_matrix(), dtype=sv_dtype)
         if len(q_idx) == 1:
-            apply_gate_1q_to_statevector(sv, mat, q_idx[0], num_qubits)
+            apply_gate_1q_to_statevector(sv, mat, q_idx[0], num_qubits, use_cpp=use_cpp)
         elif len(q_idx) == 2:
-            apply_gate_2q_to_statevector(sv, mat, q_idx[0], q_idx[1], num_qubits)
+            apply_gate_2q_to_statevector(sv, mat, q_idx[0], q_idx[1], num_qubits, use_cpp=use_cpp)
         else:
             raise ValueError(f"Unsupported {len(q_idx)}-qubit gate '{op.name}' in evolve_statevector.")
+
+    if getattr(tqc, "global_phase", 0.0):
+        sv *= sv_dtype(np.exp(1j * float(tqc.global_phase)))
 
     return sv
 

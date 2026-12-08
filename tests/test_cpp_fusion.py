@@ -199,3 +199,91 @@ def test_fuse_circuit_single_gate_no_op():
     assert metrics["reduction_ratio"] == 0.0
     assert metrics["fused_blocks_count"] == 0
     assert fused_qc.data[0].operation.name == "h"
+
+
+def test_cpp_vs_numpy_statevector_and_mcwf_parity():
+    """Verify 1:1 numerical parity between zero-copy C++17 kernels and pure NumPy reference (fp64 & fp32)."""
+    from unittest.mock import MagicMock
+    from src.engine.fusion import is_cpp_statevector_available, has_cpp_openmp
+    from src.engine.noise import (
+        apply_gate_1q_to_statevector,
+        apply_gate_2q_to_statevector,
+        apply_pauli_to_statevector,
+        apply_amplitude_damping_mcwf,
+    )
+    from src.engine.observables import expectation_statevector
+    from src.engine.simulator import evolve_statevector, simulate_trajectories
+    from src.engine.accelerator import CPPBackend
+
+    assert isinstance(is_cpp_statevector_available(), bool)
+    assert isinstance(has_cpp_openmp(), bool)
+
+    qc = QuantumCircuit(5)
+    qc.h(0)
+    qc.ry(0.73, 1)
+    qc.rz(1.17, 2)
+    qc.sx(3)
+    qc.t(4)
+    qc.cx(0, 4)
+    qc.cz(1, 3)
+    qc.cx(3, 1)
+    qc.rx(0.41, 2)
+    qc.cx(2, 0)
+
+    for prec, dtype, atol in (("fp64", np.complex128, 1e-12), ("fp32", np.complex64, 1e-5)):
+        sv_cpp = evolve_statevector(qc, precision=prec, use_cpp=True)
+        sv_np = evolve_statevector(qc, precision=prec, use_cpp=False)
+        assert sv_cpp.dtype == dtype
+        assert sv_np.dtype == dtype
+        np.testing.assert_allclose(sv_cpp, sv_np, atol=atol)
+
+        # Verify Pauli string expectations (diagonal, X, Y, Z, mixed)
+        for p_str in ("ZZZZZ", "ZIIIZ", "XXXXX", "YYYYY", "XYZIX", "IYZXI", "IIIII"):
+            e_cpp = expectation_statevector(sv_cpp, p_str, use_cpp=True)
+            e_np = expectation_statevector(sv_np, p_str, use_cpp=False)
+            assert e_cpp == pytest.approx(e_np, abs=1e-5 if prec == "fp32" else 1e-12)
+
+        # Verify Pauli in-place X/Y/Z jump parity
+        for pauli_ch in ("X", "Y", "Z"):
+            for target_q in (0, 2, 4):
+                s_c = sv_cpp.copy()
+                s_n = sv_np.copy()
+                apply_pauli_to_statevector(s_c, pauli_ch, target_q, 5, use_cpp=True)
+                apply_pauli_to_statevector(s_n, pauli_ch, target_q, 5, use_cpp=False)
+                np.testing.assert_allclose(s_c, s_n, atol=atol)
+
+        # Verify MCWF amplitude damping both no-jump drift (K0) and jump collapse (K1)
+        for rand_val in (0.999, 0.001):
+            s_c = sv_cpp.copy()
+            s_n = sv_np.copy()
+            rng_c = MagicMock()
+            rng_c.random.return_value = rand_val
+            rng_n = MagicMock()
+            rng_n.random.return_value = rand_val
+            apply_amplitude_damping_mcwf(s_c, target=2, num_qubits=5, gamma=0.35, rng=rng_c, use_cpp=True)
+            apply_amplitude_damping_mcwf(s_n, target=2, num_qubits=5, gamma=0.35, rng=rng_n, use_cpp=False)
+            np.testing.assert_allclose(s_c, s_n, atol=atol)
+            assert abs(float(np.linalg.norm(s_c)) - 1.0) < (1e-5 if prec == "fp32" else 1e-12)
+
+    # Verify CPPBackend 1Q/2Q gate parity & device info metadata
+    cpp_be = CPPBackend()
+    info = cpp_be.get_device_info()
+    assert "openmp_enabled" in info
+    assert "zero_copy_statevector_kernels" in info
+    s0 = cpp_be.allocate_statevector(3, precision="fp64")
+    H = Operator(HGate()).data
+    CX = Operator(CXGate()).data
+    s1 = cpp_be.apply_gate_1q(s0, H, target=0, num_qubits=3)
+    s2 = cpp_be.apply_gate_2q(s1, CX, q0=0, q1=2, num_qubits=3)
+    expected_bell3 = np.zeros(8, dtype=np.complex128)
+    expected_bell3[0] = 1.0 / np.sqrt(2.0)
+    expected_bell3[5] = 1.0 / np.sqrt(2.0)
+    np.testing.assert_allclose(s2, expected_bell3, atol=1e-12)
+
+    # Verify deterministic seeded trajectory parity across backend='cpp' vs backend='numpy'
+    res_cpp = simulate_trajectories(qc, noise_model="low", shots=32, backend="cpp", seed=2026)
+    res_np = simulate_trajectories(qc, noise_model="low", shots=32, backend="numpy", seed=2026)
+    assert res_cpp["counts"] == res_np["counts"]
+    if is_cpp_statevector_available():
+        assert res_cpp["native_kernel_used"] is True
+        assert res_np["native_kernel_used"] is False

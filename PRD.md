@@ -217,7 +217,7 @@ where:
 - **Description:** The system must support single-pass gate fusion and hardware acceleration kernels across C++ SIMD, Apple Metal, and NVIDIA CUDA with multi-tier graceful fallback.
 - **Specifications & Behavior:**
   - **Single-Pass Gate Fusion:** Sequences of quantum operations targeting identical or adjacent qubits are mathematically consolidated into a single unitary matrix $U_{\text{fused}} = U_k \times \dots \times U_1$, reducing quantum circuit depth and simulation dispatch overhead.
-  - **C++ SIMD Extension (`quacomp_cpp`):** Implemented in modern C++17 via Pybind11 with unrolled $2\times 2$ and $4\times 4$ complex matrix multiplications and Kronecker products.
+  - **Zero-Copy C++17 OpenMP/SIMD Extension (`quacomp_cpp`):** Implemented in modern C++17 via Pybind11 (`pybind11/numpy.h`) with runtime `complex128` (`fp64`) and `complex64` (`fp32`) buffer dispatch, GIL release (`py::gil_scoped_release`), and OpenMP parallel loops for in-place 1-qubit and 2-qubit gate evolution, Pauli X/Y/Z jumps, fused 2-pass MCWF amplitude damping + renormalization, zero-allocation Pauli string expectation values, and unrolled $2\times 2$/$4\times 4$ matrix fusion. The build system automatically retries without OpenMP if a toolchain lacks OpenMP support before falling back to pure NumPy.
   - **Apple Metal Shaders:** GPU compute pipeline with Metal Shading Language (`fusion.metal`) for acceleration on Apple Silicon.
   - **CUDA JIT Stub:** Extensible interface for NVIDIA GPU CUDA execution.
   - **Multi-Tier Graceful Fallback:** If GPU shaders or compiled C++ binaries are absent, execution seamlessly falls back to optimized NumPy/CPython routines without interruption or exceptions.

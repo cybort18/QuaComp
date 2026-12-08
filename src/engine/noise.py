@@ -3,6 +3,24 @@ from typing import Optional, Dict, Any, List, Tuple, Union
 import numpy as np
 from qiskit_aer.noise import NoiseModel, thermal_relaxation_error, depolarizing_error
 
+from src.engine.fusion import quacomp_cpp, HAS_CPP_STATEVECTOR
+
+_PAULI_TO_CODE = {"I": 0, "X": 1, "Y": 2, "Z": 3}
+
+
+def _can_use_cpp_sv(state: np.ndarray, use_cpp: bool) -> bool:
+    """Check if state qualifies for zero-copy in-place C++ statevector kernels."""
+    return (
+        use_cpp
+        and HAS_CPP_STATEVECTOR
+        and quacomp_cpp is not None
+        and isinstance(state, np.ndarray)
+        and state.ndim == 1
+        and state.flags["C_CONTIGUOUS"]
+        and state.flags["WRITEABLE"]
+        and state.dtype in (np.complex128, np.complex64)
+    )
+
 
 class DensityMatrixMemoryError(MemoryError):
     """Raised when an explicit density_matrix simulation would exceed memory capacity."""
@@ -118,11 +136,17 @@ def apply_gate_1q_to_statevector(
     state: np.ndarray,
     matrix: np.ndarray,
     target: int,
-    num_qubits: int
+    num_qubits: int,
+    use_cpp: bool = True
 ) -> np.ndarray:
     """
     Apply a 1-qubit unitary matrix in-place to an n-qubit statevector O(2^n).
+    Dispatches to zero-copy OpenMP/SIMD C++ kernels when available, falling back to NumPy.
     """
+    if _can_use_cpp_sv(state, use_cpp):
+        quacomp_cpp.apply_gate_1q_inplace(state, matrix, int(target), int(num_qubits))
+        return state
+
     axis = num_qubits - 1 - target
     s = state.reshape([2] * num_qubits)
     s_moved = np.moveaxis(s, axis, 0)
@@ -138,12 +162,18 @@ def apply_gate_2q_to_statevector(
     matrix: np.ndarray,
     q0: int,
     q1: int,
-    num_qubits: int
+    num_qubits: int,
+    use_cpp: bool = True
 ) -> np.ndarray:
     """
     Apply a 2-qubit unitary matrix in-place to an n-qubit statevector O(2^n).
     Convention: q0 is bit 0 of 2-qubit operator, q1 is bit 1.
+    Dispatches to zero-copy OpenMP/SIMD C++ kernels when available, falling back to NumPy.
     """
+    if _can_use_cpp_sv(state, use_cpp):
+        quacomp_cpp.apply_gate_2q_inplace(state, matrix, int(q0), int(q1), int(num_qubits))
+        return state
+
     axis0 = num_qubits - 1 - q0
     axis1 = num_qubits - 1 - q1
     s = state.reshape([2] * num_qubits)
@@ -207,13 +237,21 @@ def apply_pauli_to_statevector(
     state: np.ndarray,
     pauli: str,
     target: int,
-    num_qubits: int
+    num_qubits: int,
+    use_cpp: bool = True
 ) -> np.ndarray:
     """
     Apply a Pauli operator ('X', 'Y', 'Z') in-place to an n-qubit statevector O(2^n).
+    Dispatches to zero-copy OpenMP/SIMD C++ kernels when available, falling back to NumPy.
     """
     if pauli == 'I' or not pauli:
         return state
+    if _can_use_cpp_sv(state, use_cpp):
+        code = _PAULI_TO_CODE.get(pauli.upper(), 0)
+        if code:
+            quacomp_cpp.apply_pauli_inplace(state, code, int(target), int(num_qubits))
+            return state
+
     axis = num_qubits - 1 - target
     s = state.reshape([2] * num_qubits)
     s_moved = np.moveaxis(s, axis, 0)
@@ -236,7 +274,8 @@ def apply_amplitude_damping_mcwf(
     target: int,
     num_qubits: int,
     gamma: float,
-    rng: np.random.Generator
+    rng: np.random.Generator,
+    use_cpp: bool = True
 ) -> np.ndarray:
     """
     Apply stochastic amplitude damping jump or conditioned no-jump drift evolution in-place to statevector O(2^n).
@@ -250,6 +289,11 @@ def apply_amplitude_damping_mcwf(
     if gamma <= 0.0:
         return state
 
+    r = float(rng.random())
+    if _can_use_cpp_sv(state, use_cpp):
+        quacomp_cpp.apply_amplitude_damping_step_inplace(state, int(target), int(num_qubits), gamma, r)
+        return state
+
     axis = num_qubits - 1 - target
     s = state.reshape([2] * num_qubits)
     s_moved = np.moveaxis(s, axis, 0)
@@ -258,7 +302,6 @@ def apply_amplitude_damping_mcwf(
     p_one = float(np.sum(np.abs(s_moved[1]) ** 2))
     p_jump = min(1.0, max(0.0, gamma * p_one))
 
-    r = float(rng.random())
     if r < p_jump and p_one > 1e-15:
         # Jump branch (K1): project |1> -> |0>, zero out |1>, and renormalize
         v1 = s_moved[1].copy()
@@ -339,7 +382,8 @@ class TrajectoryNoiseModel:
         statevector: np.ndarray,
         target_qubits: List[int],
         gate_name: str,
-        rng: Optional[np.random.Generator] = None
+        rng: Optional[np.random.Generator] = None,
+        use_cpp: bool = True
     ) -> np.ndarray:
         """
         Apply stochastic quantum jumps in-place to statevector O(2^n) following gate execution.
@@ -349,6 +393,7 @@ class TrajectoryNoiseModel:
             target_qubits (List[int]): Indices of target qubits.
             gate_name (str): Standard gate name (e.g. 'h', 'cx', 'x').
             rng (Optional[np.random.Generator]): NumPy random number generator.
+            use_cpp (bool): Dispatch to zero-copy native C++ kernels when available.
 
         Returns:
             np.ndarray: Updated and renormalized statevector.
@@ -367,7 +412,7 @@ class TrajectoryNoiseModel:
 
             # 1. Thermal Relaxation: Amplitude damping jump
             gamma = 1.0 - math.exp(-self.gate_time_1q / t1) if t1 > 0 else 1.0
-            apply_amplitude_damping_mcwf(statevector, q, num_qubits, gamma, rng)
+            apply_amplitude_damping_mcwf(statevector, q, num_qubits, gamma, rng, use_cpp=use_cpp)
 
             # 2. Pure Dephasing Jump
             effective_t2 = min(t2, 2.0 * t1)
@@ -376,12 +421,12 @@ class TrajectoryNoiseModel:
                 t_phi = 1.0 / rate_phi if rate_phi > 0 else float("inf")
                 p_phase = 0.5 * (1.0 - math.exp(-self.gate_time_1q / t_phi))
                 if rng.random() < p_phase:
-                    apply_pauli_to_statevector(statevector, 'Z', q, num_qubits)
+                    apply_pauli_to_statevector(statevector, 'Z', q, num_qubits, use_cpp=use_cpp)
 
             # 3. Single-Qubit Depolarizing Jump
             pauli_jump = sample_pauli_error(p_1q, rng)
             if pauli_jump:
-                apply_pauli_to_statevector(statevector, pauli_jump, q, num_qubits)
+                apply_pauli_to_statevector(statevector, pauli_jump, q, num_qubits, use_cpp=use_cpp)
 
         elif len(target_qubits) == 2:
             q0, q1 = target_qubits[0], target_qubits[1]
@@ -393,7 +438,7 @@ class TrajectoryNoiseModel:
                 t1 = float(props.get("T1_s", self.t1))
                 t2 = float(props.get("T2_s", self.t2))
                 gamma = 1.0 - math.exp(-self.gate_time_2q / t1) if t1 > 0 else 1.0
-                apply_amplitude_damping_mcwf(statevector, q, num_qubits, gamma, rng)
+                apply_amplitude_damping_mcwf(statevector, q, num_qubits, gamma, rng, use_cpp=use_cpp)
 
                 effective_t2 = min(t2, 2.0 * t1)
                 if effective_t2 < 2.0 * t1 and effective_t2 > 0:
@@ -401,15 +446,15 @@ class TrajectoryNoiseModel:
                     t_phi = 1.0 / rate_phi if rate_phi > 0 else float("inf")
                     p_phase = 0.5 * (1.0 - math.exp(-self.gate_time_2q / t_phi))
                     if rng.random() < p_phase:
-                        apply_pauli_to_statevector(statevector, 'Z', q, num_qubits)
+                        apply_pauli_to_statevector(statevector, 'Z', q, num_qubits, use_cpp=use_cpp)
 
             # 2. Two-Qubit Depolarizing Jump
             p_pair = sample_pauli_error_2q(p_2q, rng)
             if p_pair:
                 if p_pair[0] != 'I':
-                    apply_pauli_to_statevector(statevector, p_pair[0], q0, num_qubits)
+                    apply_pauli_to_statevector(statevector, p_pair[0], q0, num_qubits, use_cpp=use_cpp)
                 if p_pair[1] != 'I':
-                    apply_pauli_to_statevector(statevector, p_pair[1], q1, num_qubits)
+                    apply_pauli_to_statevector(statevector, p_pair[1], q1, num_qubits, use_cpp=use_cpp)
 
         return statevector
 

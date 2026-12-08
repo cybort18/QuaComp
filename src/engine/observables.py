@@ -5,6 +5,7 @@ import numpy as np
 from src.engine.mps import MatrixProductState
 from src.engine.stabilizer import StabilizerTableau
 from src.engine.noise import apply_pauli_to_statevector
+from src.engine.fusion import quacomp_cpp, HAS_CPP_STATEVECTOR
 
 
 PAULI_MATRICES_FP64: Dict[str, np.ndarray] = {
@@ -183,15 +184,22 @@ def expectation_mps(mps: MatrixProductState, pauli_str: str) -> float:
     return float(np.clip(val, -1.0, 1.0))
 
 
-def expectation_statevector(statevector: np.ndarray, pauli_str: str) -> float:
+def expectation_statevector(
+    statevector: np.ndarray,
+    pauli_str: str,
+    use_cpp: bool = True
+) -> float:
     """
     Compute the expectation value Re(<psi| P |psi>) for an n-qubit Pauli string P
-    in-place on a statevector of length 2^n in O(n * 2^n) bitwise tensor operations
-    without constructing a 2^n x 2^n operator matrix.
+    in-place on a statevector of length 2^n without constructing a 2^n x 2^n matrix.
+
+    Uses zero-allocation OpenMP/SIMD C++ bitwise XOR/parity kernel when available,
+    falling back seamlessly to NumPy.
 
     Args:
         statevector (np.ndarray): 1D complex statevector array of length 2^n.
         pauli_str (str): Pauli string of length n over {'I', 'X', 'Y', 'Z'}.
+        use_cpp (bool): Dispatch to native C++ expectation kernel when available.
 
     Returns:
         float: Real expectation value in [-1.0, +1.0].
@@ -203,10 +211,24 @@ def expectation_statevector(statevector: np.ndarray, pauli_str: str) -> float:
     n = int(round(math.log2(len(sv))))
     norm, _, _ = parse_pauli_string(pauli_str, expected_qubits=n)
 
+    if (
+        use_cpp
+        and HAS_CPP_STATEVECTOR
+        and quacomp_cpp is not None
+        and hasattr(quacomp_cpp, "expectation_pauli_statevector")
+        and n <= 62
+        and sv.flags["C_CONTIGUOUS"]
+        and sv.dtype in (np.complex128, np.complex64)
+    ):
+        val = float(quacomp_cpp.expectation_pauli_statevector(sv, norm))
+        if abs(val) < 1e-12:
+            return 0.0
+        return float(np.clip(val, -1.0, 1.0))
+
     psi_p = sv.copy()
     for q, ch in enumerate(norm):
         if ch != "I":
-            apply_pauli_to_statevector(psi_p, ch, q, n)
+            apply_pauli_to_statevector(psi_p, ch, q, n, use_cpp=use_cpp)
 
     val = float(np.real(np.vdot(sv, psi_p)))
     if abs(val) < 1e-12:

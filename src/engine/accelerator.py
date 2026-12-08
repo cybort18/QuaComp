@@ -593,7 +593,7 @@ class MetalBackend(BaseAccelerator):
 
 
 class CPPBackend(BaseAccelerator):
-    """C++ Native SIMD Extension Backend (AVX / OpenMP)."""
+    """C++17 Native Zero-Copy Statevector & Gate Fusion Extension Backend (OpenMP / SIMD)."""
     name: str = "C++"
     tier_label: str = "C++ Native Engine"
 
@@ -601,7 +601,15 @@ class CPPBackend(BaseAccelerator):
         return is_cpp_fusion_available()
 
     def get_device_info(self) -> Dict[str, Any]:
-        return {"device_name": "Host CPU SIMD (C++ Extension)", "backend": self.name}
+        from src.engine.fusion import quacomp_cpp, is_cpp_statevector_available, has_cpp_openmp
+        threads = int(quacomp_cpp.max_threads()) if (quacomp_cpp is not None and hasattr(quacomp_cpp, "max_threads")) else 1
+        return {
+            "device_name": "Host CPU SIMD/OpenMP (C++17 Extension)" if has_cpp_openmp() else "Host CPU SIMD (C++17 Extension)",
+            "backend": self.name,
+            "openmp_enabled": has_cpp_openmp(),
+            "max_threads": threads,
+            "zero_copy_statevector_kernels": is_cpp_statevector_available(),
+        }
 
     def allocate_statevector(self, num_qubits: int, precision: str = "fp64") -> np.ndarray:
         dtype = np.complex64 if str(precision).lower().strip() in ("fp32", "single", "complex64") else np.complex128
@@ -614,6 +622,22 @@ class CPPBackend(BaseAccelerator):
         if res is not None:
             return res
         return py_fuse_matrices(matrices)
+
+    def apply_gate_1q(self, state: Any, matrix: np.ndarray, target: int, num_qubits: int) -> Any:
+        from src.engine.fusion import quacomp_cpp, is_cpp_statevector_available
+        h_state = np.ascontiguousarray(self.copy_to_host(state)).copy()
+        if is_cpp_statevector_available() and quacomp_cpp is not None and h_state.dtype in (np.complex128, np.complex64):
+            quacomp_cpp.apply_gate_1q_inplace(h_state, matrix, int(target), int(num_qubits))
+            return h_state
+        return super().apply_gate_1q(h_state, matrix, target, num_qubits)
+
+    def apply_gate_2q(self, state: Any, matrix: np.ndarray, q0: int, q1: int, num_qubits: int) -> Any:
+        from src.engine.fusion import quacomp_cpp, is_cpp_statevector_available
+        h_state = np.ascontiguousarray(self.copy_to_host(state)).copy()
+        if is_cpp_statevector_available() and quacomp_cpp is not None and h_state.dtype in (np.complex128, np.complex64):
+            quacomp_cpp.apply_gate_2q_inplace(h_state, matrix, int(q0), int(q1), int(num_qubits))
+            return h_state
+        return super().apply_gate_2q(h_state, matrix, q0, q1, num_qubits)
 
 
 class NumPyBackend(BaseAccelerator):
