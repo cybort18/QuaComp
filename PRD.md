@@ -319,9 +319,9 @@ where:
 - **Specifications & Behavior:**
   - **Solver-Aware Byte Traffic Formulas:**
     - `statevector`: $\text{Bytes} = G \times 2^n \times (2 \times B_{\text{elem}})$, where $B_{\text{elem}} = 16\text{ B}$ (`fp64`) or $8\text{ B}$ (`fp32`), with Arithmetic Intensity $0.4375\text{ FLOPs/Byte}$ (`fp64`) or $0.875\text{ FLOPs/Byte}$ (`fp32`).
-    - `mps`: $\text{Bytes} = (G + 3 \cdot N_{\text{swaps}}) \times 4 \cdot \chi_{\text{active}}^2 \times 2 \cdot B_{\text{elem}}$, with Arithmetic Intensity $2.0\text{ FLOPs/Byte}$.
-    - `stabilizer`: $\text{Bytes} = G \times 2n \times \lceil (2n + 1) / 8 \rceil \times 2$, with Arithmetic Intensity $0.25\text{ FLOPs/Byte}$, preventing exponential $\mathcal{O}(2^n)$ overflow on 100+ qubit Clifford circuits.
-  - **Mixed-Precision Drift Analysis:** Provides `measure_precision_drift()` to quantify the L2 norm divergence $\|\psi_{\text{fp64}} - \psi_{\text{fp32}}\|_2$ and fidelity loss between double-precision and single-precision emulation.
+    - `mps`: $\text{Bytes} = G \times 16 \cdot \chi_{\text{active}}^2 \cdot B_{\text{elem}}$, with Arithmetic Intensity $(2 \cdot \chi_{\text{active}}) / B_{\text{elem}}$ ($2.0\text{ FLOPs/Byte}$ at $\chi = 16, \text{fp64}$; $4.0\text{ FLOPs/Byte}$ at $\chi = 16, \text{fp32}$).
+    - `stabilizer`: $\text{Bytes} = G \times 4(2n + 1)$, with Arithmetic Intensity $0.75\text{ FLOPs/Byte}$, preventing exponential $\mathcal{O}(2^n)$ overflow on 100+ qubit Clifford circuits.
+  - **Mixed-Precision Drift Analysis:** Provides `evaluate_precision_drift()` to quantify the L2 norm divergence $\|\psi_{\text{fp64}} - \psi_{\text{fp32}}\|_2$, magnitude drift, and Total Variation Distance (TVD) between double-precision and single-precision emulation.
 
 ### FR-22: Aaronson-Gottesman Stabilizer Tableau Engine ($\mathcal{O}(n^2)$) & Noisy Pauli Frame Trajectories (`--stabilizer`)
 - **Description:** The system must provide a polynomial-memory $\mathcal{O}(n^2)$ Stabilizer Tableau engine (`src/engine/stabilizer.py`) based on the Gottesman-Knill theorem and the Aaronson-Gottesman (2004) CHP algorithm, supporting both ideal Clifford simulation and multi-shot noisy Pauli frame trajectories for 100 to 1,000+ qubits.

@@ -161,12 +161,19 @@ def export_to_markdown(
     edp_str = f"{edp_val:.6f} J · s" if edp_val is not None else "N/A (Energy profiling disabled)"
     fidelity_str = f"{best_fidelity:.2f}%" if successful_runs else "N/A"
     effective_bw = breakdown.get("effective_bandwidth_gbps", 0.0) if successful_runs else 0.0
+    ai_val = breakdown.get("arithmetic_intensity_flops_per_byte", 0.4375) if successful_runs else 0.4375
+    if best_method == "stabilizer":
+        roofline_regime = "Bitwise symplectic (Memory-bound)"
+    elif best_method in ("mps", "matrix_product_state"):
+        roofline_regime = "Tensor SVD (Compute/Memory-balanced)"
+    else:
+        roofline_regime = "Memory-bound"
 
     md_content.append("### Formal Academic Metrics (Quantum HPC Standards)")
     md_content.append("| Academic Metric | Measured Value | Standard / Significance |")
     md_content.append("| :--- | :---: | :--- |")
     md_content.append(f"| **Normalized Gate Throughput** | `{throughput_kgps:.4f} kGates/s` | `{gates:,}` total gates processed |")
-    md_content.append(f"| **Effective Memory Bandwidth** | `{effective_bw:.4f} GB/s` | Arithmetic Intensity: `0.4375 FLOPs/Byte` (Memory-bound) |")
+    md_content.append(f"| **Effective Memory Bandwidth** | `{effective_bw:.4f} GB/s` | Arithmetic Intensity: `{ai_val:.4f} FLOPs/Byte` ({roofline_regime}) |")
     md_content.append(f"| **Energy-Delay Product (EDP)** | `{edp_str}` | Energy-delay efficiency (Lower indicates superior efficiency) |")
     md_content.append(f"| **Quantum Volume Certification** | `{qv_cert_str}` | Heavy Output Probability: `{qv_hprob_str}` (Threshold: > 0.6667) |")
     md_content.append(f"| **Quantum State Fidelity** | `{fidelity_str}` | Statevector fidelity against ideal analytical target |")
@@ -195,15 +202,25 @@ def export_to_markdown(
     if best_entanglement and "von_neumann_entropy" in best_entanglement:
         md_content.append(f"> **Entanglement Entropy:** `S_vN = {best_entanglement['von_neumann_entropy']:.4f} bits` (Schmidt Rank: `{best_entanglement['schmidt_rank']}` | `{best_entanglement['entanglement_regime']}`)")
         md_content.append(f"> **MPS Simulation Complexity:** `{best_entanglement['mps_hardness']}`")
-    elif successful_runs and best_run.get("bipartite_entropy_ebits") is not None:
+    elif successful_runs and (
+        best_run.get("bipartite_entropy_ebits") is not None
+        or best_run.get("end_to_end_zz_expectation") is not None
+        or best_run.get("ising_energy_expectation") is not None
+    ):
+        ent_v = best_run.get("bipartite_entropy_ebits")
+        zz_v = best_run.get("end_to_end_zz_expectation")
+        ising_v = best_run.get("ising_energy_expectation")
+        ent_s = f"{ent_v:.4f} ebits" if ent_v is not None else "N/A"
+        zz_s = f"{zz_v:.4f}" if zz_v is not None else "N/A"
+        ising_s = f"{ising_v:.4f}" if ising_v is not None else "N/A"
         md_content.append(
-            f"> **Quantum Observables & Entanglement:** `S(rho_A) = {best_run.get('bipartite_entropy_ebits', 0.0):.4f} ebits` | `<Z_0 Z_(n-1)> = {best_run.get('end_to_end_zz_expectation', 0.0):.4f}` | `<H_Ising> = {best_run.get('ising_energy_expectation', 0.0):.4f}`"
+            f"> **Quantum Observables & Entanglement:** `S(rho_A) = {ent_s}` | `<Z_0 Z_(n-1)> = {zz_s}` | `<H_Ising> = {ising_s}`"
         )
 
     if best_energy and "total_energy_joules" in best_energy:
         backend_raw = str(best_energy.get("energy_backend", "Generic Model"))
         sensor_tag = "[Sensor: RAPL]" if "rapl" in backend_raw.lower() else "[Sensor: TDP Estimate]"
-        md_content.append(f"> **Hardware Energy Telemetry:** `{sensor_tag}` `{best_energy.get('total_energy_joules', 0.0):.4f} J` (Avg Power: `{best_energy.get('average_power_watts', 0.0):.2f} W`, EQO: `{best_energy.get('eqo_microjoules', 0.0):.2f} µJ/gate | `{backend_raw}`)")
+        md_content.append(f"> **Hardware Energy Telemetry:** `{sensor_tag}` `{best_energy.get('total_energy_joules', 0.0):.4f} J` (Avg Power: `{best_energy.get('average_power_watts', 0.0):.2f} W`, EQO: `{best_energy.get('eqo_microjoules', 0.0):.2f} µJ/gate` | `{backend_raw}`)")
 
     md_content.append("\n---\n")
 
@@ -301,9 +318,17 @@ def export_to_markdown(
             )
         md_content.append("\n---\n")
 
-    # Quantum Observables & Bipartite Entanglement Table (if available)
-    observable_runs = [r for r in results if r.get("success", False) and (r.get("bipartite_entropy_ebits") is not None or r.get("ising_energy_expectation") is not None)]
-    if observable_runs:
+    # Quantum Observables & Bipartite Entanglement Table (if at least one run evaluated observables)
+    has_any_observables = any(
+        r.get("success", False)
+        and (
+            r.get("bipartite_entropy_ebits") is not None
+            or r.get("ising_energy_expectation") is not None
+        )
+        for r in results
+    )
+    if has_any_observables:
+        observable_runs = [r for r in results if r.get("success", False)]
         md_content.append("## Quantum Observables & Bipartite Entanglement")
         md_content.append("| Qubits | Workload | Solver | Precision | Bipartite Entanglement Entropy | ZZ Correlation ⟨Z_0 Z_(n-1)⟩ | Ising Energy Expectation ⟨H_Ising⟩ |")
         md_content.append("| :---: | :--- | :---: | :---: | :---: | :---: | :---: |")

@@ -211,6 +211,10 @@ def compare_benchmarks(
     # 3. Formulate Summary Verdict
     if tput_speedup >= 1.05:
         speedup_str = f"{tput_speedup:.2f}x faster simulation throughput (+{tput_delta_pct:.1f}%)"
+    elif qubit_gap > 0 and bw_base > 0.0 and bw_target > 0.0 and bw_speedup >= 1.05:
+        # Raw gates/s scales inversely with 2^n across different qubit ceilings;
+        # use scale-invariant effective memory bandwidth when target ran a larger Hilbert space.
+        speedup_str = f"{bw_speedup:.2f}x higher effective memory bandwidth (+{bw_delta_pct:.1f}%)"
     elif tput_speedup <= 0.95:
         speedup_str = f"{1.0/tput_speedup:.2f}x slower simulation throughput ({tput_delta_pct:.1f}%)"
     else:

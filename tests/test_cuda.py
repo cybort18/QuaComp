@@ -538,4 +538,53 @@ def test_runner_graceful_cuda_runtime_oom_fallback():
         assert call_count >= 2
 
 
+def test_cuda_backend_fp32_allocation_vram_guard_and_gate_parity():
+    """Verify CUDABackend supports fp32 allocation, halves VRAM guard requirement, and preserves LSB gate parity."""
+    cuda_be = CUDABackend()
+    numpy_be = NumPyBackend()
 
+    # 5.0 GB free VRAM -> 90% safe = 4.5 GB
+    # 29 qubits needs 8.0 GB in fp64 (raises), 4.0 GB in fp32 (passes VRAM guard)
+    free_vram_bytes = int(5.0 * (1024 ** 3))
+    with patch.object(cuda_be, "get_free_vram", return_value=free_vram_bytes):
+        with pytest.raises(InsufficientVRAMError) as exc_64:
+            cuda_be.allocate_statevector(29, precision="fp64")
+        assert exc_64.value.required_bytes == (1 << 29) * 16
+
+        # 30 qubits in fp32 needs 8.0 GB (> 4.5 GB -> raises with 8 bytes/amp)
+        with pytest.raises(InsufficientVRAMError) as exc_32:
+            cuda_be.allocate_statevector(30, precision="fp32")
+        assert exc_32.value.required_bytes == (1 << 30) * 8
+
+    # Verify fp32 host allocation & vectorized 1Q/2Q LSB parity across 3 qubits
+    s_cuda = cuda_be.allocate_statevector(3, precision="fp32")
+    s_np = numpy_be.allocate_statevector(3, precision="fp32")
+    assert s_cuda.dtype == np.complex64
+    assert s_np.dtype == np.complex64
+
+    H = (1.0 / np.sqrt(2.0)) * np.array([[1.0, 1.0], [1.0, -1.0]], dtype=np.complex64)
+    X = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex64)
+    CX = np.array([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+    ], dtype=np.complex64)
+
+    s_cuda = cuda_be.apply_gate_1q(s_cuda, H, target=0, num_qubits=3)
+    s_cuda = cuda_be.apply_gate_1q(s_cuda, X, target=2, num_qubits=3)
+    s_cuda = cuda_be.apply_gate_2q(s_cuda, CX, q0=0, q1=1, num_qubits=3)
+
+    s_np = numpy_be.apply_gate_1q(s_np, H, target=0, num_qubits=3)
+    s_np = numpy_be.apply_gate_1q(s_np, X, target=2, num_qubits=3)
+    s_np = numpy_be.apply_gate_2q(s_np, CX, q0=0, q1=1, num_qubits=3)
+
+    h_cuda = cuda_be.copy_to_host(s_cuda)
+    h_np = numpy_be.copy_to_host(s_np)
+    assert h_cuda.dtype == np.complex64
+    np.testing.assert_allclose(h_cuda, h_np, atol=1e-6)
+    # Expected state: (|100> + |111>) / sqrt(2) -> indices 4 and 7
+    expected = np.zeros(8, dtype=np.complex64)
+    expected[4] = 1.0 / np.sqrt(2.0)
+    expected[7] = 1.0 / np.sqrt(2.0)
+    np.testing.assert_allclose(h_cuda, expected, atol=1e-6)

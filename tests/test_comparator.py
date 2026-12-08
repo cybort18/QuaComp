@@ -262,3 +262,14 @@ def test_generate_comparison_charts(tmp_path, mock_benchmark_pair):
     # Test type error
     with pytest.raises(TypeError):
         generate_comparison_charts("invalid")  # type: ignore
+
+
+def test_compare_benchmarks_scale_invariant_bandwidth_verdict():
+    """When target ran a larger qubit ceiling with higher effective bandwidth, verdict reflects bandwidth advantage."""
+    base = load_benchmark_json(resolve_target_profile("ryzen3_5300u"))
+    target = load_benchmark_json(resolve_target_profile("apple_m4_max"))
+    diff = compare_benchmarks(base, target)
+    assert diff["score_summary"]["score_target"] > diff["score_summary"]["score_base"]
+    assert diff["score_summary"]["bandwidth_speedup"] > 10.0
+    assert "higher effective memory bandwidth" in diff["verdict"]
+    assert "+6 qubit capacity advantage" in diff["verdict"]

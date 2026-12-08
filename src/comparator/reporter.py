@@ -229,8 +229,8 @@ def export_comparison_to_markdown(
     md_lines = [
         "# QuaComp Relative Benchmark Comparison Report",
         "",
-        f"> **Generated on**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}  ",
-        f"> **Base Configuration**: `{lbl_base}`  ",
+        f"> **Generated on**: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        f"> **Base Configuration**: `{lbl_base}`",
         f"> **Target Configuration**: `{lbl_target}`",
         "",
         "## 1. Executive Summary & Verdict",

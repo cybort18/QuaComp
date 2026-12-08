@@ -120,3 +120,18 @@ def test_run_simulation_invalid_device():
     qc = QuantumCircuit(2)
     with pytest.raises(ValueError, match="Invalid device"):
         run_simulation(qc, device="TPU")
+
+
+def test_check_gpu_vram_safety_precision_fp32_unlocks_extra_qubit():
+    """Verify fp32 halves statevector VRAM requirement and allows +1 qubit on the same GPU."""
+    with patch("src.profiler.gpu.is_gpu_available", return_value=True):
+        with patch("src.profiler.gpu.get_gpu_metadata", return_value={"total_vram_gb": 8.0, "gpu_count": 1}):
+            # 29 qubits: 8.0 GB in fp64 (> 85% of 8 GB = 6.8 GB -> CRITICAL),
+            # 4.0 GB in fp32 (<= 6.8 GB -> SAFE)
+            safe_64, msg_64 = check_gpu_vram_safety(29, method="statevector", precision="fp64")
+            safe_32, msg_32 = check_gpu_vram_safety(29, method="statevector", precision="fp32")
+            assert safe_64 is False
+            assert "CRITICAL" in msg_64
+            assert safe_32 is True
+            assert "SAFE" in msg_32
+            assert "fp32" in msg_32

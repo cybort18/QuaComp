@@ -275,3 +275,84 @@ def test_export_to_json_energy_telemetry(tmp_path):
     assert "energy_metrics" in data
     assert data["energy_metrics"]["sensor_source"] == "[Sensor: RAPL]"
     assert data["energy_metrics"]["total_energy_joules"] == 2.5
+
+
+def test_export_to_markdown_dynamic_arithmetic_intensity_and_na_observables(tmp_path):
+    """Verify Markdown exporter prints solver/precision-aware AI and N/A for unevaluated observables."""
+    metadata = {"cpu_name": "Test CPU", "total_ram_gb": 16.0}
+
+    # 1. Stabilizer run must show 0.7500 FLOPs/Byte, not hardcoded 0.4375
+    stab_results = [
+        {
+            "qubits": 100,
+            "success": True,
+            "method": "stabilizer",
+            "precision": "fp64",
+            "latency": 0.01,
+            "mean_latency": 0.01,
+            "std_latency": 0.0,
+            "runs_count": 1,
+            "gates": 100,
+            "cpu_usage": 25.0,
+            "ram_status": "SAFE",
+            "workload_label": "QASM: ghz_100qubit",
+            "bipartite_entropy_ebits": 1.0,
+            "end_to_end_zz_expectation": 1.0,
+            "ising_energy_expectation": -1.0,
+        }
+    ]
+    md_stab = export_to_markdown(stab_results, metadata, output_path=str(tmp_path / "stab.md"))
+    with open(md_stab, "r", encoding="utf-8") as f:
+        stab_text = f.read()
+    assert "0.7500 FLOPs/Byte" in stab_text
+    assert "0.4375 FLOPs/Byte" not in stab_text
+
+    # 2. FP32 statevector run with 10Q evaluated and 20Q unevaluated (None -> N/A)
+    fp32_results = [
+        {
+            "qubits": 10,
+            "success": True,
+            "method": "statevector",
+            "precision": "fp32",
+            "latency": 0.02,
+            "mean_latency": 0.02,
+            "std_latency": 0.0,
+            "runs_count": 1,
+            "gates": 60,
+            "cpu_usage": 40.0,
+            "ram_status": "SAFE",
+            "workload_label": "QFT",
+            "bipartite_entropy_ebits": 0.0,
+            "end_to_end_zz_expectation": 0.0,
+            "ising_energy_expectation": 0.0,
+        },
+        {
+            "qubits": 20,
+            "success": True,
+            "method": "statevector",
+            "precision": "fp32",
+            "latency": 0.12,
+            "mean_latency": 0.12,
+            "std_latency": 0.01,
+            "runs_count": 1,
+            "gates": 220,
+            "cpu_usage": 75.0,
+            "ram_status": "SAFE",
+            "workload_label": "QFT",
+            "bipartite_entropy_ebits": None,
+            "end_to_end_zz_expectation": None,
+            "ising_energy_expectation": None,
+        },
+    ]
+    md_fp32 = export_to_markdown(fp32_results, metadata, output_path=str(tmp_path / "fp32.md"))
+    with open(md_fp32, "r", encoding="utf-8") as f:
+        fp32_text = f.read()
+    assert "0.8750 FLOPs/Byte" in fp32_text
+    assert "| 20 | QFT | statevector | fp32 | N/A | N/A | N/A |" in fp32_text
+
+    json_fp32 = export_to_json(fp32_results, metadata, output_dir=str(tmp_path / "json_fp32"))
+    with open(json_fp32, "r", encoding="utf-8") as f:
+        jdata = json.load(f)
+    assert jdata["bipartite_entropy_ebits"] is None
+    assert jdata["end_to_end_zz_expectation"] is None
+    assert jdata["ising_energy_expectation"] is None

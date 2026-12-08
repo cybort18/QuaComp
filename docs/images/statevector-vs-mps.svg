@@ -101,7 +101,7 @@
 
   <rect x="655" y="244" width="260" height="82" class="feature-card" />
   <text x="668" y="262" class="card-title">MEMORY &amp; ROOFLINE PROFILE</text>
-  <text x="668" y="280" class="card-code-green">O(n^2) Bytes | AI: 0.25 FLOPs/B</text>
+  <text x="668" y="280" class="card-code-green">O(n^2) Bytes | AI: 0.75 FLOPs/B</text>
   <text x="668" y="298" class="card-desc">100 qubits require &lt; 10 KB RAM; simulates</text>
   <text x="668" y="312" class="card-desc">100 to 1,000+ qubits in milliseconds</text>
 

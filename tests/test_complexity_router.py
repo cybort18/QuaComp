@@ -118,3 +118,32 @@ class TestAutoSolverRouter:
         assert res["solver_routing"]["selected_solver"] == "stabilizer"
         assert res["complexity_profile"]["is_pure_clifford"] is True
         assert set(res["counts"].keys()) == {"000000", "111111"}
+
+    def test_select_optimal_solver_precision_aware_fp32(self):
+        """Verify fp32 halves estimated RAM in select_optimal_solver, allowing +1 qubit on statevector."""
+        profile_27q = {
+            "num_qubits": 27,
+            "total_gates": 200,
+            "one_qubit_gates": 100,
+            "two_qubit_gates": 100,
+            "three_qubit_gates": 0,
+            "clifford_gates": 100,
+            "non_clifford_gates": 100,
+            "magic_density": 0.5,
+            "is_pure_clifford": False,
+            "max_interaction_distance": 10,
+            "mean_interaction_distance": 5.0,
+            "entanglement_topology": "all_to_all_long_range",
+        }
+        # 2.0 GB available -> 80% = 1.6 GB. 27Q requires 2.0 GB (fp64) vs 1.0 GB (fp32).
+        avail_ram = 2 * (1024 ** 3)
+        dec_64 = select_optimal_solver(profile_27q, requested_method="auto", available_ram_bytes=avail_ram, precision="fp64")
+        dec_32 = select_optimal_solver(profile_27q, requested_method="auto", available_ram_bytes=avail_ram, precision="fp32")
+        assert dec_64["selected_solver"] == "mps"
+        assert dec_32["selected_solver"] == "statevector"
+
+        # Explicit statevector warns under fp64 but not under fp32
+        exp_64 = select_optimal_solver(profile_27q, requested_method="statevector", available_ram_bytes=avail_ram, precision="fp64")
+        exp_32 = select_optimal_solver(profile_27q, requested_method="statevector", available_ram_bytes=avail_ram, precision="fp32")
+        assert exp_64["warning"] is not None
+        assert exp_32["warning"] is None

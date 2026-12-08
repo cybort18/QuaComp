@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-10-16T15:00:09.812626",
+  "timestamp": "2026-12-08T08:03:50.461716",
   "report_type": "QuaComp Relative Benchmark Comparison",
   "base_label": "AMD Ryzen 3 5300U with Radeon Graphics",
   "target_label": "Apple M4 Max (16-core CPU)",
@@ -18,23 +18,23 @@
     "python_version": "3.13.0"
   },
   "score_summary": {
-    "score_base": 10486120.47,
-    "score_target": 671089200.0,
-    "score_ratio": 63.99785334528013,
-    "score_delta_pct": 6299.785334528013,
-    "category_base": "High-Performance",
-    "category_target": "Extreme Workstation",
+    "score_base": 5056.88,
+    "score_target": 6232.11,
+    "score_ratio": 1.2324021926563413,
+    "score_delta_pct": 23.24021926563414,
+    "category_base": "Mid-Range",
+    "category_target": "High-Performance",
     "capacity_metric_base": 1048576.0,
     "capacity_metric_target": 67108864.0,
     "capacity_ratio": 64.0,
-    "throughput_metric_base": 360.47,
-    "throughput_metric_target": 1200.0,
-    "throughput_speedup": 3.3289871556578907,
-    "throughput_delta_pct": 232.89871556578908,
-    "bandwidth_base": 28.52,
-    "bandwidth_target": 442.8,
-    "bandwidth_speedup": 15.525946704067321,
-    "bandwidth_delta_pct": 1452.5946704067323,
+    "throughput_metric_base": 360.48,
+    "throughput_metric_target": 196.76,
+    "throughput_speedup": 0.5458277851753217,
+    "throughput_delta_pct": -45.41722148246782,
+    "bandwidth_base": 12.0956,
+    "bandwidth_target": 422.5319,
+    "bandwidth_speedup": 34.932694533549395,
+    "bandwidth_delta_pct": 3393.2694533549393,
     "max_qubits_base": 20,
     "max_qubits_target": 26,
     "qubit_gap": 6
@@ -65,9 +65,9 @@
       "device_target": "CPU",
       "gates": 220,
       "latency_base": 0.6103,
-      "latency_target": 0.125,
-      "latency_delta_pct": -79.51826970342455,
-      "speedup_factor": 4.8824,
+      "latency_target": 0.019,
+      "latency_delta_pct": -96.88677699492054,
+      "speedup_factor": 32.12105263157895,
       "cpu_base": 43.9,
       "cpu_target": 91.0,
       "fidelity_base": 100.0,
@@ -75,5 +75,5 @@
       "is_faster": true
     }
   ],
-  "verdict": "Apple M4 Max (16-core CPU) demonstrates 3.33x faster simulation throughput (+232.9%) with a +6 qubit capacity advantage (2^6x statevector space) compared to AMD Ryzen 3 5300U with Radeon Graphics."
+  "verdict": "Apple M4 Max (16-core CPU) demonstrates 34.93x higher effective memory bandwidth (+3393.3%) with a +6 qubit capacity advantage (2^6x statevector space) compared to AMD Ryzen 3 5300U with Radeon Graphics."
 }

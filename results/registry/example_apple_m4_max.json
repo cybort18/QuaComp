@@ -1,18 +1,21 @@
 {
   "timestamp": "2026-08-15T12:00:00",
-  "final_score": 671089200.0,
-  "final_composite_score": 671089200.0,
+  "final_score": 6232.11,
+  "final_composite_score": 6232.11,
   "score_type": "QuaComp Synthetic Index (QSI)",
   "scoring_breakdown": {
     "capacity_metric": 67108864.0,
-    "throughput_metric": 1200.0,
-    "effective_bandwidth_gbps": 442.80
+    "throughput_metric": 196.76,
+    "throughput_kgps": 0.1968,
+    "effective_bandwidth_gbps": 422.5319,
+    "fidelity_factor": 1.0
   },
   "academic_benchmarks": {
-    "effective_bandwidth_gbps": 442.80,
+    "gate_throughput_kgps": 0.1968,
+    "effective_bandwidth_gbps": 422.5319,
     "arithmetic_intensity_flops_per_byte": 0.4375
   },
-  "performance_category": "Extreme Workstation",
+  "performance_category": "High-Performance",
   "max_qubits_simulated": 26,
   "system_metadata": {
     "cpu_name": "Apple M4 Max (16-core CPU)",
@@ -42,10 +45,10 @@
     {
       "qubits": 20,
       "success": true,
-      "latency": 0.125,
-      "mean_latency": 0.125,
-      "median_latency": 0.124,
-      "std_latency": 0.005,
+      "latency": 0.019,
+      "mean_latency": 0.019,
+      "median_latency": 0.018,
+      "std_latency": 0.002,
       "runs_count": 3,
       "gates": 220,
       "cpu_usage": 91.0,
@@ -59,12 +62,12 @@
     {
       "qubits": 26,
       "success": true,
-      "latency": 0.89,
-      "mean_latency": 0.89,
-      "median_latency": 0.885,
-      "std_latency": 0.015,
+      "latency": 1.85,
+      "mean_latency": 1.85,
+      "median_latency": 1.84,
+      "std_latency": 0.025,
       "runs_count": 3,
-      "gates": 360,
+      "gates": 364,
       "cpu_usage": 96.0,
       "ram_status": "SAFE",
       "workload_label": "QFT",

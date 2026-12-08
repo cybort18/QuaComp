@@ -246,8 +246,8 @@ class BaseAccelerator:
         """Return metadata regarding the compute device."""
         return {"device_name": "Generic Host", "backend": self.name}
 
-    def allocate_statevector(self, num_qubits: int) -> Any:
-        """Allocate quantum statevector initialized to |0...0>."""
+    def allocate_statevector(self, num_qubits: int, precision: str = "fp64") -> Any:
+        """Allocate quantum statevector initialized to |0...0> in fp64 (complex128) or fp32 (complex64)."""
         raise NotImplementedError
 
     def apply_gate_fused(self, matrices: List[np.ndarray]) -> np.ndarray:
@@ -263,44 +263,26 @@ class BaseAccelerator:
         pass
 
     def apply_gate_1q(self, state: Any, matrix: np.ndarray, target: int, num_qubits: int) -> Any:
-        """Apply a 1-qubit unitary transformation to statevector in-place (NumPy reference)."""
+        """Apply a 1-qubit unitary transformation to statevector in-place (vectorized LSB NumPy reference)."""
         h_state = self.copy_to_host(state).copy()
-        total_pairs = 1 << (num_qubits - 1)
-        for idx in range(total_pairs):
-            low = idx & ((1 << target) - 1)
-            high = (idx >> target) << (target + 1)
-            i0 = high | low
-            i1 = i0 | (1 << target)
-            v0 = h_state[i0]
-            v1 = h_state[i1]
-            h_state[i0] = matrix[0, 0] * v0 + matrix[0, 1] * v1
-            h_state[i1] = matrix[1, 0] * v0 + matrix[1, 1] * v1
-        return h_state
+        axis = num_qubits - 1 - target
+        s_reshaped = h_state.reshape([2] * num_qubits)
+        st = np.moveaxis(s_reshaped, axis, 0).reshape(2, -1)
+        mat_cast = np.asarray(matrix, dtype=h_state.dtype)
+        out = (mat_cast @ st).reshape([2] * num_qubits)
+        return np.moveaxis(out, 0, axis).reshape(-1)
 
     def apply_gate_2q(self, state: Any, matrix: np.ndarray, q0: int, q1: int, num_qubits: int) -> Any:
-        """Apply a 2-qubit unitary transformation to statevector in-place (NumPy reference)."""
+        """Apply a 2-qubit unitary transformation to statevector in-place (vectorized LSB NumPy reference)."""
         h_state = self.copy_to_host(state).copy()
-        q_min = min(q0, q1)
-        q_max = max(q0, q1)
-        total_quads = 1 << (num_qubits - 2)
-        for idx in range(total_quads):
-            low = idx & ((1 << q_min) - 1)
-            mid = (idx >> q_min) & ((1 << (q_max - q_min - 1)) - 1)
-            high = idx >> (q_max - 1)
-            base = low | (mid << (q_min + 1)) | (high << (q_max + 1))
-            i00 = base
-            i01 = base | (1 << q0)
-            i10 = base | (1 << q1)
-            i11 = base | (1 << q0) | (1 << q1)
-            v0 = h_state[i00]
-            v1 = h_state[i01]
-            v2 = h_state[i10]
-            v3 = h_state[i11]
-            h_state[i00] = matrix[0, 0] * v0 + matrix[0, 1] * v1 + matrix[0, 2] * v2 + matrix[0, 3] * v3
-            h_state[i01] = matrix[1, 0] * v0 + matrix[1, 1] * v1 + matrix[1, 2] * v2 + matrix[1, 3] * v3
-            h_state[i10] = matrix[2, 0] * v0 + matrix[2, 1] * v1 + matrix[2, 2] * v2 + matrix[2, 3] * v3
-            h_state[i11] = matrix[3, 0] * v0 + matrix[3, 1] * v1 + matrix[3, 2] * v2 + matrix[3, 3] * v3
-        return h_state
+        axis0 = num_qubits - 1 - q0
+        axis1 = num_qubits - 1 - q1
+        s_reshaped = h_state.reshape([2] * num_qubits)
+        # Basis order matches |q1 q0>: (0,0)->0, (0,1)->1 (q0=1), (1,0)->2 (q1=1), (1,1)->3
+        st = np.moveaxis(s_reshaped, [axis1, axis0], [0, 1]).reshape(4, -1)
+        mat_cast = np.asarray(matrix, dtype=h_state.dtype)
+        out = (mat_cast @ st).reshape([2] * num_qubits)
+        return np.moveaxis(out, [0, 1], [axis1, axis0]).reshape(-1)
 
 
 class CUDABackend(BaseAccelerator):
@@ -365,10 +347,22 @@ class CUDABackend(BaseAccelerator):
 
         return None
 
-    def allocate_statevector(self, num_qubits: int) -> Any:
-        """Allocate 2^n statevector on NVIDIA GPU VRAM initialized to |0...0> with pre-flight VRAM check."""
+    def allocate_statevector(self, num_qubits: int, precision: str = "fp64") -> Any:
+        """Allocate 2^n statevector on NVIDIA GPU VRAM initialized to |0...0> with precision-aware pre-flight VRAM check."""
+        prec_norm = str(precision).lower().strip()
+        if prec_norm in ("fp32", "single", "complex64"):
+            bytes_per_amp = 8
+            np_dtype = np.complex64
+            prec_label = "fp32"
+        elif prec_norm in ("fp64", "double", "complex128"):
+            bytes_per_amp = 16
+            np_dtype = np.complex128
+            prec_label = "fp64"
+        else:
+            raise ValueError(f"Unsupported precision '{precision}'. Must be 'fp64' or 'fp32'.")
+
         total_states = 1 << num_qubits
-        bytes_needed = total_states * 16  # 16 bytes per cuDoubleComplex (complex128)
+        bytes_needed = total_states * bytes_per_amp
 
         # Pre-flight VRAM safety check with 90% headroom buffer (driver fragmentation margin)
         free_vram = self.get_free_vram()
@@ -379,7 +373,7 @@ class CUDABackend(BaseAccelerator):
                 free_gb = free_vram / (1024 ** 3)
                 safe_gb = safe_vram / (1024 ** 3)
                 raise InsufficientVRAMError(
-                    f"Insufficient GPU VRAM to allocate {num_qubits}-qubit statevector: "
+                    f"Insufficient GPU VRAM to allocate {num_qubits}-qubit ({prec_label}) statevector: "
                     f"required {req_gb:.2f} GB ({bytes_needed:,} bytes), but safe VRAM threshold (90% headroom for driver/fragmentation margin) "
                     f"is {safe_gb:.2f} GB (free: {free_gb:.2f} GB, {free_vram:,} bytes).",
                     required_bytes=bytes_needed,
@@ -389,14 +383,15 @@ class CUDABackend(BaseAccelerator):
         # 1. Try CuPy allocation
         try:
             import cupy as cp
-            state = cp.zeros(total_states, dtype=cp.complex128)
+            cp_dtype = cp.complex64 if prec_label == "fp32" else cp.complex128
+            state = cp.zeros(total_states, dtype=cp_dtype)
             state[0] = 1.0 + 0.0j
             return state
         except (Exception, MemoryError) as oom_err:
             if "out of memory" in str(oom_err).lower() or isinstance(oom_err, MemoryError):
                 req_gb = bytes_needed / (1024 ** 3)
                 raise InsufficientVRAMError(
-                    f"CuPy OutOfMemoryError allocating {num_qubits}-qubit statevector ({req_gb:.2f} GB): {oom_err}",
+                    f"CuPy OutOfMemoryError allocating {num_qubits}-qubit ({prec_label}) statevector ({req_gb:.2f} GB): {oom_err}",
                     required_bytes=bytes_needed
                 )
             pass
@@ -405,20 +400,21 @@ class CUDABackend(BaseAccelerator):
         try:
             import torch
             if torch.cuda.is_available():
-                state = torch.zeros(total_states, dtype=torch.complex128, device="cuda")
+                t_dtype = torch.complex64 if prec_label == "fp32" else torch.complex128
+                state = torch.zeros(total_states, dtype=t_dtype, device="cuda")
                 state[0] = 1.0 + 0.0j
                 return state
         except (Exception, MemoryError) as oom_err:
             if "out of memory" in str(oom_err).lower() or isinstance(oom_err, MemoryError):
                 req_gb = bytes_needed / (1024 ** 3)
                 raise InsufficientVRAMError(
-                    f"PyTorch CUDA OutOfMemoryError allocating {num_qubits}-qubit statevector ({req_gb:.2f} GB): {oom_err}",
+                    f"PyTorch CUDA OutOfMemoryError allocating {num_qubits}-qubit ({prec_label}) statevector ({req_gb:.2f} GB): {oom_err}",
                     required_bytes=bytes_needed
                 )
             pass
 
         # Fallback to NumPy host allocation
-        state = np.zeros(total_states, dtype=np.complex128)
+        state = np.zeros(total_states, dtype=np_dtype)
         state[0] = 1.0 + 0.0j
         return state
 
@@ -456,7 +452,7 @@ class CUDABackend(BaseAccelerator):
         return py_fuse_matrices(matrices)
 
     def copy_to_host(self, device_state: Any) -> np.ndarray:
-        """Transfer device statevector back to host NumPy memory."""
+        """Transfer device statevector back to host NumPy memory (preserving complex64/complex128 dtype)."""
         try:
             if hasattr(device_state, "get"):
                 return device_state.get()
@@ -469,90 +465,107 @@ class CUDABackend(BaseAccelerator):
         except Exception:
             pass
 
-        return np.asarray(device_state, dtype=np.complex128)
+        arr = np.asarray(device_state)
+        if arr.dtype in (np.complex64, np.complex128):
+            return arr
+        return arr.astype(np.complex128)
 
     def apply_gate_1q(self, state: Any, matrix: np.ndarray, target: int, num_qubits: int) -> Any:
-        """Apply 1-qubit unitary transformation on GPU statevector."""
-        # 1. Try CuPy RawKernel
+        """Apply 1-qubit unitary transformation on GPU or host statevector (LSB qubit indexing)."""
+        # 1. Try CuPy RawKernel (fp64 cuDoubleComplex) or CuPy tensor contraction (fp32)
         try:
             import cupy as cp
             if isinstance(state, cp.ndarray):
-                kernel = cp.RawKernel(CUDA_KERNEL_SOURCE, "apply_gate_1q_cuda")
-                total_pairs = 1 << (num_qubits - 1)
-                threads = 256
-                blocks = (total_pairs + threads - 1) // threads
-                d_u = cp.asarray(matrix.flatten(), dtype=cp.complex128)
-                kernel((blocks,), (threads,), (state, d_u, target, total_pairs))
-                return state
+                st_dtype = getattr(state, "dtype", cp.complex128)
+                if st_dtype == cp.complex128 or not isinstance(st_dtype, np.dtype):
+                    kernel = cp.RawKernel(CUDA_KERNEL_SOURCE, "apply_gate_1q_cuda")
+                    total_pairs = 1 << (num_qubits - 1)
+                    threads = 256
+                    blocks = (total_pairs + threads - 1) // threads
+                    d_u = cp.asarray(matrix.flatten(), dtype=cp.complex128)
+                    kernel((blocks,), (threads,), (state, d_u, target, total_pairs))
+                    return state
+                axis = num_qubits - 1 - target
+                shape = [2] * num_qubits
+                perm = [axis] + [i for i in range(num_qubits) if i != axis]
+                inv_perm = np.argsort(perm).tolist()
+                st = state.reshape(shape).transpose(perm).reshape(2, -1)
+                d_mat = cp.asarray(matrix, dtype=st_dtype)
+                new_st = cp.matmul(d_mat, st)
+                return new_st.reshape(shape).transpose(inv_perm).reshape(-1)
         except Exception:
             pass
 
-        # 2. Reshape-based tensor contraction (CuPy or PyTorch or NumPy)
+        # 2. Try PyTorch CUDA tensor contraction (LSB axis = num_qubits - 1 - target)
         try:
-            shape = [2] * num_qubits
-            s_reshaped = state.reshape(shape)
-            # Swap target axis to front, multiply 2x2, swap back
-            transposed_axes = [target] + [i for i in range(num_qubits) if i != target]
-            inv_axes = np.argsort(transposed_axes).tolist()
-            
-            if hasattr(state, "transpose") and hasattr(state, "reshape"):
-                st = state.transpose(transposed_axes).reshape(2, -1)
-                if hasattr(st, "matmul") or hasattr(st, "__matmul__"):
-                    new_st = np.matmul(matrix, st) if isinstance(st, np.ndarray) else (matrix @ st)
-                    return new_st.reshape(shape).transpose(inv_axes).reshape(-1)
+            import torch
+            if isinstance(state, torch.Tensor):
+                axis = num_qubits - 1 - target
+                shape = [2] * num_qubits
+                perm = [axis] + [i for i in range(num_qubits) if i != axis]
+                inv_perm = np.argsort(perm).tolist()
+                st = state.reshape(shape).permute(*perm).reshape(2, -1)
+                t_mat = torch.as_tensor(matrix, dtype=state.dtype, device=state.device)
+                new_st = torch.matmul(t_mat, st)
+                return new_st.reshape(shape).permute(*inv_perm).reshape(-1)
         except Exception:
             pass
 
-        # Pure NumPy fallback
-        h_state = self.copy_to_host(state)
-        total_pairs = 1 << (num_qubits - 1)
-        for idx in range(total_pairs):
-            low = idx & ((1 << target) - 1)
-            high = (idx >> target) << (target + 1)
-            i0 = high | low
-            i1 = i0 | (1 << target)
-            v0 = h_state[i0]
-            v1 = h_state[i1]
-            h_state[i0] = matrix[0, 0] * v0 + matrix[0, 1] * v1
-            h_state[i1] = matrix[1, 0] * v0 + matrix[1, 1] * v1
-        return h_state
+        # 3. Vectorized NumPy tensor contraction fallback (correct LSB axis = num_qubits - 1 - target)
+        h_state = self.copy_to_host(state).copy()
+        axis = num_qubits - 1 - target
+        shape = [2] * num_qubits
+        s_reshaped = h_state.reshape(shape)
+        transposed_axes = [axis] + [i for i in range(num_qubits) if i != axis]
+        inv_axes = np.argsort(transposed_axes).tolist()
+        st = s_reshaped.transpose(transposed_axes).reshape(2, -1)
+        mat_cast = np.asarray(matrix, dtype=h_state.dtype)
+        new_st = np.matmul(mat_cast, st)
+        return new_st.reshape(shape).transpose(inv_axes).reshape(-1)
 
     def apply_gate_2q(self, state: Any, matrix: np.ndarray, q0: int, q1: int, num_qubits: int) -> Any:
-        """Apply 2-qubit unitary transformation on GPU statevector."""
+        """Apply 2-qubit unitary transformation on GPU or host statevector (LSB qubit indexing)."""
         try:
             import cupy as cp
             if isinstance(state, cp.ndarray):
-                kernel = cp.RawKernel(CUDA_KERNEL_SOURCE, "apply_gate_2q_cuda")
-                total_quads = 1 << (num_qubits - 2)
-                threads = 256
-                blocks = (total_quads + threads - 1) // threads
-                d_u = cp.asarray(matrix.flatten(), dtype=cp.complex128)
-                kernel((blocks,), (threads,), (state, d_u, q0, q1, total_quads))
-                return state
+                st_dtype = getattr(state, "dtype", cp.complex128)
+                if st_dtype == cp.complex128 or not isinstance(st_dtype, np.dtype):
+                    kernel = cp.RawKernel(CUDA_KERNEL_SOURCE, "apply_gate_2q_cuda")
+                    total_quads = 1 << (num_qubits - 2)
+                    threads = 256
+                    blocks = (total_quads + threads - 1) // threads
+                    d_u = cp.asarray(matrix.flatten(), dtype=cp.complex128)
+                    kernel((blocks,), (threads,), (state, d_u, q0, q1, total_quads))
+                    return state
+                axis0 = num_qubits - 1 - q0
+                axis1 = num_qubits - 1 - q1
+                shape = [2] * num_qubits
+                perm = [axis1, axis0] + [i for i in range(num_qubits) if i not in (axis1, axis0)]
+                inv_perm = np.argsort(perm).tolist()
+                st = state.reshape(shape).transpose(perm).reshape(4, -1)
+                d_mat = cp.asarray(matrix, dtype=st_dtype)
+                new_st = cp.matmul(d_mat, st)
+                return new_st.reshape(shape).transpose(inv_perm).reshape(-1)
         except Exception:
             pass
 
-        # Fallback simulation
-        h_state = self.copy_to_host(state)
-        q_min = min(q0, q1)
-        q_max = max(q0, q1)
-        total_quads = 1 << (num_qubits - 2)
-        for idx in range(total_quads):
-            low = idx & ((1 << q_min) - 1)
-            mid = (idx >> q_min) & ((1 << (q_max - q_min - 1)) - 1)
-            high = idx >> (q_max - 1)
-            base = low | (mid << (q_min + 1)) | (high << (q_max + 1))
-            i00 = base
-            i01 = base | (1 << q0)
-            i10 = base | (1 << q1)
-            i11 = base | (1 << q0) | (1 << q1)
-            vec = np.array([h_state[i00], h_state[i01], h_state[i10], h_state[i11]], dtype=np.complex128)
-            out = np.matmul(matrix, vec)
-            h_state[i00] = out[0]
-            h_state[i01] = out[1]
-            h_state[i10] = out[2]
-            h_state[i11] = out[3]
-        return h_state
+        try:
+            import torch
+            if isinstance(state, torch.Tensor):
+                axis0 = num_qubits - 1 - q0
+                axis1 = num_qubits - 1 - q1
+                shape = [2] * num_qubits
+                perm = [axis1, axis0] + [i for i in range(num_qubits) if i not in (axis1, axis0)]
+                inv_perm = np.argsort(perm).tolist()
+                st = state.reshape(shape).permute(*perm).reshape(4, -1)
+                t_mat = torch.as_tensor(matrix, dtype=state.dtype, device=state.device)
+                new_st = torch.matmul(t_mat, st)
+                return new_st.reshape(shape).permute(*inv_perm).reshape(-1)
+        except Exception:
+            pass
+
+        # Vectorized NumPy fallback preserving dtype and LSB basis ordering |q1 q0>
+        return super().apply_gate_2q(state, matrix, q0, q1, num_qubits)
 
 
 class MetalBackend(BaseAccelerator):
@@ -566,8 +579,9 @@ class MetalBackend(BaseAccelerator):
     def get_device_info(self) -> Dict[str, Any]:
         return {"device_name": "Apple Silicon GPU (Metal)", "backend": self.name}
 
-    def allocate_statevector(self, num_qubits: int) -> np.ndarray:
-        state = np.zeros(1 << num_qubits, dtype=np.complex128)
+    def allocate_statevector(self, num_qubits: int, precision: str = "fp64") -> np.ndarray:
+        dtype = np.complex64 if str(precision).lower().strip() in ("fp32", "single", "complex64") else np.complex128
+        state = np.zeros(1 << num_qubits, dtype=dtype)
         state[0] = 1.0 + 0.0j
         return state
 
@@ -589,8 +603,9 @@ class CPPBackend(BaseAccelerator):
     def get_device_info(self) -> Dict[str, Any]:
         return {"device_name": "Host CPU SIMD (C++ Extension)", "backend": self.name}
 
-    def allocate_statevector(self, num_qubits: int) -> np.ndarray:
-        state = np.zeros(1 << num_qubits, dtype=np.complex128)
+    def allocate_statevector(self, num_qubits: int, precision: str = "fp64") -> np.ndarray:
+        dtype = np.complex64 if str(precision).lower().strip() in ("fp32", "single", "complex64") else np.complex128
+        state = np.zeros(1 << num_qubits, dtype=dtype)
         state[0] = 1.0 + 0.0j
         return state
 
@@ -612,8 +627,9 @@ class NumPyBackend(BaseAccelerator):
     def get_device_info(self) -> Dict[str, Any]:
         return {"device_name": "Host CPU (CPython / NumPy)", "backend": self.name}
 
-    def allocate_statevector(self, num_qubits: int) -> np.ndarray:
-        state = np.zeros(1 << num_qubits, dtype=np.complex128)
+    def allocate_statevector(self, num_qubits: int, precision: str = "fp64") -> np.ndarray:
+        dtype = np.complex64 if str(precision).lower().strip() in ("fp32", "single", "complex64") else np.complex128
+        state = np.zeros(1 << num_qubits, dtype=dtype)
         state[0] = 1.0 + 0.0j
         return state
 

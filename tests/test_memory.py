@@ -113,3 +113,25 @@ def test_calculate_effective_memory_bandwidth():
         calculate_effective_memory_bandwidth(10, -5, 0.05)
     with pytest.raises(ValueError):
         calculate_effective_memory_bandwidth(10, 100, -0.01)
+
+
+@patch("psutil.virtual_memory")
+def test_precision_aware_ram_estimation_and_safety_guard(mock_vm):
+    """Verify fp32 halves statevector RAM estimate and unlocks +1 qubit under the same RAM budget."""
+    assert estimate_qubit_ram(20, precision="fp64") == (1 << 20) * 16
+    assert estimate_qubit_ram(20, precision="fp32") == (1 << 20) * 8
+    assert estimate_qubit_ram(21, precision="fp32") == estimate_qubit_ram(20, precision="fp64")
+
+    with pytest.raises(ValueError):
+        estimate_qubit_ram(10, precision="fp16")
+
+    # 18 MB available -> 85% safety limit = 15.3 MB
+    # 20 qubits needs 16 MB in fp64 (WARNING/UNSAFE), but only 8 MB in fp32 (SAFE)
+    mock_vm.return_value = MockVirtualMemory(available=18 * (1024 ** 2))
+    safe_64, msg_64 = check_memory_safety(20, method="statevector", precision="fp64")
+    safe_32, msg_32 = check_memory_safety(20, method="statevector", precision="fp32")
+    assert safe_64 is False
+    assert "fp64" in msg_64
+    assert safe_32 is True
+    assert "SAFE" in msg_32
+    assert "fp32" in msg_32

@@ -1,18 +1,21 @@
 {
   "timestamp": "2026-08-18T08:00:00",
-  "final_score": 536872000.0,
-  "final_composite_score": 536872000.0,
+  "final_score": 6109.19,
+  "final_composite_score": 6109.19,
   "score_type": "QuaComp Synthetic Index (QSI)",
   "scoring_breakdown": {
-    "capacity_metric": 53687091.0,
-    "throughput_metric": 1850.0,
-    "effective_bandwidth_gbps": 395.20
+    "capacity_metric": 67108864.0,
+    "throughput_metric": 158.26,
+    "throughput_kgps": 0.1583,
+    "effective_bandwidth_gbps": 339.8626,
+    "fidelity_factor": 1.0
   },
   "academic_benchmarks": {
-    "effective_bandwidth_gbps": 395.20,
+    "gate_throughput_kgps": 0.1583,
+    "effective_bandwidth_gbps": 339.8626,
     "arithmetic_intensity_flops_per_byte": 0.4375
   },
-  "performance_category": "Cloud Server",
+  "performance_category": "High-Performance",
   "max_qubits_simulated": 26,
   "system_metadata": {
     "cpu_name": "AWS Graviton4",
@@ -42,10 +45,10 @@
     {
       "qubits": 20,
       "success": true,
-      "latency": 0.095,
-      "mean_latency": 0.095,
-      "median_latency": 0.094,
-      "std_latency": 0.004,
+      "latency": 0.025,
+      "mean_latency": 0.025,
+      "median_latency": 0.024,
+      "std_latency": 0.002,
       "runs_count": 3,
       "gates": 220,
       "cpu_usage": 80.0,
@@ -59,12 +62,12 @@
     {
       "qubits": 26,
       "success": true,
-      "latency": 0.72,
-      "mean_latency": 0.72,
-      "median_latency": 0.715,
-      "std_latency": 0.012,
+      "latency": 2.3,
+      "mean_latency": 2.3,
+      "median_latency": 2.28,
+      "std_latency": 0.035,
       "runs_count": 3,
-      "gates": 360,
+      "gates": 364,
       "cpu_usage": 92.0,
       "ram_status": "SAFE",
       "workload_label": "QFT",

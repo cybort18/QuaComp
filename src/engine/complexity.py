@@ -257,7 +257,8 @@ def analyze_circuit_complexity(circuit: Any) -> Dict[str, Any]:
 def select_optimal_solver(
     circuit: Any,
     requested_method: str = "auto",
-    available_ram_bytes: Optional[int] = None
+    available_ram_bytes: Optional[int] = None,
+    precision: str = "fp64"
 ) -> Dict[str, Any]:
     """
     Select the optimal simulation paradigm ('stabilizer', 'mps', or 'statevector')
@@ -267,6 +268,7 @@ def select_optimal_solver(
         circuit (Any): Circuit to analyze (or precomputed complexity profile dict).
         requested_method (str): 'auto', 'statevector', 'mps', or 'stabilizer'.
         available_ram_bytes (Optional[int]): Available physical RAM in bytes.
+        precision (str): Floating-point precision ('fp64' = 16 B/amp, 'fp32' = 8 B/amp).
 
     Returns:
         Dict[str, Any]: Routing decision containing:
@@ -298,11 +300,16 @@ def select_optimal_solver(
             f"'auto', 'statevector', 'mps', 'stabilizer'."
         )
 
+    prec_norm = str(precision).lower().strip()
+    bytes_per_amp = 8 if prec_norm in ("fp32", "single", "complex64") else 16
+    prec_label = "fp32" if bytes_per_amp == 8 else "fp64"
+    sv_qubit_ceiling = 27 if bytes_per_amp == 8 else 26
+
     n = profile["num_qubits"]
     is_pure_clifford = profile["is_pure_clifford"]
     two_q = profile["two_qubit_gates"]
     max_dist = profile["max_interaction_distance"]
-    sv_ram_bytes = (1 << n) * 16 if n < 1000 else float("inf")
+    sv_ram_bytes = (1 << n) * bytes_per_amp if n < 1000 else float("inf")
 
     # Explicit user solver selection
     if req != "auto":
@@ -316,7 +323,7 @@ def select_optimal_solver(
             )
         if req == "statevector" and sv_ram_bytes > 0.8 * available_ram_bytes:
             warning_msg = (
-                f"Statevector simulation for {n} qubits requires ~{sv_ram_bytes / (1024**3):.2f} GB, "
+                f"Statevector simulation ({prec_label}) for {n} qubits requires ~{sv_ram_bytes / (1024**3):.2f} GB, "
                 f"which exceeds 80% of available RAM ({available_ram_bytes / (1024**3):.2f} GB)."
             )
         elif req == "mps" and is_pure_clifford and (n > 20 or two_q > 0):
@@ -351,7 +358,7 @@ def select_optimal_solver(
 
     # Rule 2: Area-Law Tensor Network Path
     if not is_pure_clifford and (
-        n > 26
+        n > sv_qubit_ceiling
         or sv_ram_bytes > 0.8 * available_ram_bytes
         or (n >= 18 and max_dist <= 3)
     ):

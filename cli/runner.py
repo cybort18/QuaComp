@@ -67,7 +67,8 @@ def run_single_simulation(
             method=method,
             bond_dimension=bond_dimension,
             device=device,
-            state_slicing=state_slicing
+            state_slicing=state_slicing,
+            precision=precision
         )
         if not is_safe:
             return {
@@ -139,7 +140,11 @@ def run_single_simulation(
     from src.engine.complexity import analyze_circuit_complexity, select_optimal_solver
     target_for_complexity = qasm_circuit if qasm_circuit is not None else circuit
     complexity_profile = analyze_circuit_complexity(target_for_complexity)
-    solver_routing = select_optimal_solver(complexity_profile, requested_method=requested_method)
+    solver_routing = select_optimal_solver(
+        complexity_profile,
+        requested_method=requested_method,
+        precision=precision
+    )
     if requested_method == "auto":
         method = solver_routing["selected_solver"]
         is_safe, msg = check_memory_safety(
@@ -147,7 +152,8 @@ def run_single_simulation(
             method=method,
             bond_dimension=bond_dimension,
             device=device,
-            state_slicing=state_slicing
+            state_slicing=state_slicing,
+            precision=precision
         )
         if not is_safe:
             return {
@@ -478,12 +484,11 @@ def run_single_simulation(
         except Exception:
             pass
 
-    if bipartite_entropy_ebits is None:
-        bipartite_entropy_ebits = 0.0
-    if end_to_end_zz_expectation is None:
-        end_to_end_zz_expectation = 0.0
-    if ising_energy_expectation is None:
-        ising_energy_expectation = 0.0
+    # Preserve None when observables were not evaluated (e.g., n > 16 statevector)
+    # rather than silently coercing unevaluated values to 0.0.
+    ent_out = float(bipartite_entropy_ebits) if bipartite_entropy_ebits is not None else None
+    zz_out = float(end_to_end_zz_expectation) if end_to_end_zz_expectation is not None else None
+    ising_out = float(ising_energy_expectation) if ising_energy_expectation is not None else None
 
     # 9. Calculate Quantum Volume Heavy Output Metrics if applicable
     if workload_type == "qv" and sim_result["success"] and sim_result.get("counts") and qubits <= 16:
@@ -566,11 +571,11 @@ def run_single_simulation(
         "qasm_metrics": qasm_metrics,
         "complexity_profile": complexity_profile,
         "solver_routing": solver_routing,
-        "bipartite_entropy_ebits": float(bipartite_entropy_ebits),
-        "bipartite_entanglement_entropy_ebits": float(bipartite_entropy_ebits),
-        "end_to_end_zz_expectation": float(end_to_end_zz_expectation),
-        "zz_correlation_expectation": float(end_to_end_zz_expectation),
-        "ising_energy_expectation": float(ising_energy_expectation),
+        "bipartite_entropy_ebits": ent_out,
+        "bipartite_entanglement_entropy_ebits": ent_out,
+        "end_to_end_zz_expectation": zz_out,
+        "zz_correlation_expectation": zz_out,
+        "ising_energy_expectation": ising_out,
         "noisy_fidelity_estimate": sim_result.get("noisy_fidelity_estimate") if method == "stabilizer" else None,
         "tableau_memory_bytes": sim_result.get("tableau_memory_bytes") if method == "stabilizer" else None,
         "clifford_gate_count": sim_result.get("clifford_gate_count") if method == "stabilizer" else None,

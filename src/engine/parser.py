@@ -290,25 +290,29 @@ class ParsedQASMCircuit:
     def validate_memory_limits(
         self,
         max_allowed_ram_gb: Optional[float] = None,
-        sim_method: str = "statevector"
+        sim_method: str = "statevector",
+        precision: str = "fp64"
     ) -> bool:
         """
         Validate whether this circuit can be simulated within memory limits.
 
         Formula:
-            - statevector: 2^n * 16 bytes
-            - mps: n * 2 * (64^2) * 16 bytes
+            - statevector: 2^n * bytes_per_amp (16 B for fp64, 8 B for fp32)
+            - mps: n * 2 * (64^2) * bytes_per_amp
             - stabilizer: (2n + 1)^2 bytes
         """
         method_norm = str(sim_method).lower().strip()
+        prec_norm = str(precision).lower().strip()
+        bytes_per_amp = 8.0 if prec_norm in ("fp32", "single", "complex64") else 16.0
         if method_norm == "stabilizer":
             req_bytes = float((2 * self.num_qubits + 1) ** 2)
         elif method_norm in ("mps", "matrix_product_state"):
-            req_bytes = float(max(1, self.num_qubits) * 2 * (64 ** 2) * 16)
+            req_bytes = float(max(1, self.num_qubits) * 2 * (64 ** 2) * bytes_per_amp)
         else:
-            if self.num_qubits > 35:
+            max_sv_qubits = 36 if bytes_per_amp == 8.0 else 35
+            if self.num_qubits > max_sv_qubits:
                 return False
-            req_bytes = (2 ** self.num_qubits) * 16.0
+            req_bytes = (2 ** self.num_qubits) * bytes_per_amp
 
         req_gb = req_bytes / (1024.0 ** 3)
         if max_allowed_ram_gb is not None:

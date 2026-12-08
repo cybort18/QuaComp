@@ -312,6 +312,10 @@ def display_results(results: List[Dict[str, Any]], console: Optional[Console] = 
     panel_content.append("Scoring Metrics Breakdown:\n", style="bold white")
     panel_content.append(f"  - Capacity Metric:        {breakdown['capacity_metric']:,.0f} (2^{max_qubits})\n", style="dim cyan")
     panel_content.append(f"  - Gate Throughput:        {breakdown['throughput_metric']:,.2f} gates/sec ({breakdown['throughput_kgps']:.3f} kGates/s)\n", style="dim cyan")
+    panel_content.append(
+        f"  - Effective Bandwidth:    {breakdown['effective_bandwidth_gbps']:.4f} GB/s (AI: {breakdown['arithmetic_intensity_flops_per_byte']:.4f} FLOPs/Byte)\n",
+        style="dim cyan"
+    )
     panel_content.append(f"  - State Fidelity Factor:  {breakdown['fidelity_factor'] * 100:.1f}%\n", style="dim cyan")
     if breakdown.get("energy_delay_product") is not None:
         panel_content.append(f"  - Energy-Delay Product:   {breakdown['energy_delay_product']:.6f} J·s\n", style="dim cyan")
@@ -351,9 +355,19 @@ def display_results(results: List[Dict[str, Any]], console: Optional[Console] = 
         em = best_run["entanglement_metrics"]
         panel_content.append(f"Entanglement Entropy: S_vN = {em['von_neumann_entropy']:.4f} bits (Schmidt Rank: {em['schmidt_rank']} | {em['entanglement_regime']})\n", style="bold red")
         panel_content.append(f"MPS Simulation Complexity: {em['mps_hardness']}\n", style="bold magenta")
-    elif best_run.get("bipartite_entropy_ebits") is not None:
+    elif (
+        best_run.get("bipartite_entropy_ebits") is not None
+        or best_run.get("end_to_end_zz_expectation") is not None
+        or best_run.get("ising_energy_expectation") is not None
+    ):
+        ent_v = best_run.get("bipartite_entropy_ebits")
+        zz_v = best_run.get("end_to_end_zz_expectation")
+        ising_v = best_run.get("ising_energy_expectation")
+        ent_s = f"{ent_v:.4f} ebits" if ent_v is not None else "N/A"
+        zz_s = f"{zz_v:.4f}" if zz_v is not None else "N/A"
+        ising_s = f"{ising_v:.4f}" if ising_v is not None else "N/A"
         panel_content.append(
-            f"Quantum Observables: S(rho_A) = {best_run.get('bipartite_entropy_ebits', 0.0):.4f} ebits | <Z_0 Z_(n-1)> = {best_run.get('end_to_end_zz_expectation', 0.0):.4f} | <H_Ising> = {best_run.get('ising_energy_expectation', 0.0):.4f}\n",
+            f"Quantum Observables: S(rho_A) = {ent_s} | <Z_0 Z_(n-1)> = {zz_s} | <H_Ising> = {ising_s}\n",
             style="bold cyan"
         )
 

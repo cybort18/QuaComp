@@ -1,18 +1,21 @@
 {
   "timestamp": "2026-08-16T14:00:00",
-  "final_score": 1342178000.0,
-  "final_composite_score": 1342178000.0,
+  "final_score": 7083.56,
+  "final_composite_score": 7083.56,
   "score_type": "QuaComp Synthetic Index (QSI)",
   "scoring_breakdown": {
     "capacity_metric": 134217728.0,
-    "throughput_metric": 3800.0,
-    "effective_bandwidth_gbps": 2450.00
+    "throughput_metric": 558.57,
+    "throughput_kgps": 0.5586,
+    "effective_bandwidth_gbps": 2399.046,
+    "fidelity_factor": 1.0
   },
   "academic_benchmarks": {
-    "effective_bandwidth_gbps": 2450.00,
+    "gate_throughput_kgps": 0.5586,
+    "effective_bandwidth_gbps": 2399.046,
     "arithmetic_intensity_flops_per_byte": 0.4375
   },
-  "performance_category": "Data Center GPU",
+  "performance_category": "High-Performance",
   "max_qubits_simulated": 27,
   "system_metadata": {
     "cpu_name": "Intel Xeon Platinum 8480+",
@@ -44,10 +47,10 @@
     {
       "qubits": 20,
       "success": true,
-      "latency": 0.038,
-      "mean_latency": 0.038,
-      "median_latency": 0.037,
-      "std_latency": 0.002,
+      "latency": 0.004,
+      "mean_latency": 0.004,
+      "median_latency": 0.004,
+      "std_latency": 0.0004,
       "runs_count": 3,
       "gates": 220,
       "cpu_usage": 45.0,
@@ -61,12 +64,12 @@
     {
       "qubits": 27,
       "success": true,
-      "latency": 0.45,
-      "mean_latency": 0.45,
-      "median_latency": 0.448,
-      "std_latency": 0.008,
+      "latency": 0.7,
+      "mean_latency": 0.7,
+      "median_latency": 0.696,
+      "std_latency": 0.012,
       "runs_count": 3,
-      "gates": 390,
+      "gates": 391,
       "cpu_usage": 60.0,
       "ram_status": "SAFE",
       "workload_label": "QFT",

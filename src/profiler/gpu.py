@@ -167,22 +167,24 @@ def get_gpu_metadata() -> Dict[str, Any]:
     }
 
 def check_gpu_vram_safety(
-    qubits: int, 
-    method: str = 'statevector', 
+    qubits: int,
+    method: str = 'statevector',
     device: str = 'GPU',
     multi_gpu: bool = False,
-    state_slicing: bool = False
+    state_slicing: bool = False,
+    precision: str = 'fp64'
 ) -> Tuple[bool, str]:
     """
     Check if the GPU / Multi-GPU VRAM capacity is safe for the requested qubit simulation.
-    
+
     Args:
         qubits: Number of qubits.
-        method: Simulation method ('statevector' or 'mps').
+        method: Simulation method ('statevector', 'mps', or 'stabilizer').
         device: Device backend ('GPU', 'MULTI_GPU', etc.).
         multi_gpu: Whether multi-GPU VRAM pooling is active.
         state_slicing: Whether distributed statevector slicing model parallelism is active.
-        
+        precision: Floating-point precision ('fp64' for 16 B/amp, 'fp32' for 8 B/amp).
+
     Returns:
         Tuple[bool, str]: (is_safe, message)
     """
@@ -190,37 +192,47 @@ def check_gpu_vram_safety(
         raise TypeError("qubits must be an integer")
     if not isinstance(method, str):
         raise TypeError("method must be a string")
-        
+
     if not is_gpu_available():
         return False, f"GPU acceleration requested for {qubits} qubits, but Qiskit Aer does not have GPU/CUDA backend support on this environment. Available devices: {get_available_aer_devices()}"
-        
+
     # If method is MPS or Stabilizer, VRAM is minimal
     if method.lower() in ('mps', 'matrix_product_state', 'stabilizer'):
         return True, f"{method.upper()} simulation on GPU is memory efficient for {qubits} qubits."
-        
-    # Statevector theoretical VRAM requirement: 2^n * 16 bytes
-    req_bytes = (2 ** qubits) * 16
+
+    # Statevector theoretical VRAM requirement: 2^n * bytes_per_amp (16 B for fp64, 8 B for fp32)
+    prec_norm = str(precision).lower().strip()
+    if prec_norm in ("fp32", "single", "complex64"):
+        bytes_per_amp = 8
+        prec_label = "fp32"
+    elif prec_norm in ("fp64", "double", "complex128"):
+        bytes_per_amp = 16
+        prec_label = "fp64"
+    else:
+        raise ValueError(f"Unsupported precision '{precision}'. Must be 'fp64' or 'fp32'.")
+
+    req_bytes = (2 ** qubits) * bytes_per_amp
     req_gb = req_bytes / (1024 ** 3)
-    
+
     gpu_meta = get_gpu_metadata()
     total_vram = gpu_meta.get("total_vram_gb", 0.0)
     gpu_count = gpu_meta.get("gpu_count", 1)
-    
+
     is_pooling = multi_gpu or state_slicing
     effective_vram = total_vram if (is_pooling and gpu_count > 1) else (total_vram / max(1, gpu_count) if total_vram > 0 else 0.0)
-    
+
     if effective_vram > 0.0:
         if req_gb > (effective_vram * 0.85):
             target_lbl = "Multi-GPU Aggregate VRAM (Distributed Slicing)" if is_pooling else "GPU VRAM"
-            return False, f"CRITICAL: {qubits} qubits requires ~{req_gb:.2f} GB VRAM, exceeding 85% of {target_lbl} ({effective_vram:.2f} GB)."
+            return False, f"CRITICAL: {qubits} qubits ({prec_label}) requires ~{req_gb:.2f} GB VRAM, exceeding 85% of {target_lbl} ({effective_vram:.2f} GB)."
         if req_gb > (effective_vram * 0.70):
-            return True, f"WARNING: {qubits} qubits requires ~{req_gb:.2f} GB VRAM (Effective VRAM: {effective_vram:.2f} GB)."
-            
-    # For large statevector on GPU (>28 qubits is >4GB VRAM)
-    if qubits >= 30 and not is_pooling:
-        return False, f"CRITICAL: {qubits} qubits requires ~{req_gb:.2f} GB VRAM, which exceeds standard single-GPU VRAM capacity without Distributed Statevector Slicing."
-        
-    return True, f"SAFE: {qubits} qubits statevector requires ~{req_gb:.4f} GB VRAM on GPU."
+            return True, f"WARNING: {qubits} qubits ({prec_label}) requires ~{req_gb:.2f} GB VRAM (Effective VRAM: {effective_vram:.2f} GB)."
+
+    # For large statevector on single GPU without slicing (>= 16 GB required: 30Q fp64 or 31Q fp32)
+    if req_gb >= 16.0 and not is_pooling:
+        return False, f"CRITICAL: {qubits} qubits ({prec_label}) requires ~{req_gb:.2f} GB VRAM, which exceeds standard single-GPU VRAM capacity without Distributed Statevector Slicing."
+
+    return True, f"SAFE: {qubits} qubits ({prec_label}) statevector requires ~{req_gb:.4f} GB VRAM on GPU."
 
 
 def get_cuda_telemetry() -> Dict[str, Any]:

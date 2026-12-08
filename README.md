@@ -16,7 +16,7 @@
 
 [![Python Version](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 [![CI](https://github.com/cybort18/QuaComp/actions/workflows/ci.yml/badge.svg)](https://github.com/cybort18/QuaComp/actions)
-[![Tests Status](https://img.shields.io/badge/tests-279%20passed-green.svg)](#running-tests)
+[![Tests Status](https://img.shields.io/badge/tests-286%20passed-green.svg)](#running-tests)
 [![Coverage](https://img.shields.io/badge/coverage-82%25%20measured-blue.svg)](#running-tests)
 [![PRD](https://img.shields.io/badge/docs-PRD%20v1.0.0-blue.svg)](PRD.md)
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
@@ -95,7 +95,7 @@ python -m cli.main --quick --compare --target apple_m3
 | **Auto-Solver Router** | Static profiler for Magic Density vs. Entanglement Topology | Automatically dispatches circuits to `stabilizer`, `mps`, or `statevector`. |
 | **Stochastic Noise Engine** | MCWF statevector jumps O(2^n) & Pauli frame stabilizer trajectories O(n^2) | Bypasses the O(4^n) density matrix wall; supports noisy 100+ qubit Clifford runs. |
 | **In-Place Observables** | Pauli string ⟨P⟩, Ising energy ⟨H_Ising⟩, and bipartite entropy S(ρ_A) | Evaluated via bitwise indexing, MPS transfer matrices, or GF(2) symplectic rank. |
-| **Roofline Bandwidth** | Solver-aware Effective Memory Bandwidth (GB/s) & Arithmetic Intensity | 0.4375 FLOPs/B (Statevector), 2.0 FLOPs/B (MPS), 0.25 FLOPs/B (Stabilizer). |
+| **Roofline Bandwidth** | Solver-aware Effective Memory Bandwidth (GB/s) & Arithmetic Intensity | 0.4375 FLOPs/B (Statevector FP64), 0.875 FLOPs/B (FP32), 2.0 FLOPs/B (MPS χ=16), 0.75 FLOPs/B (Stabilizer). |
 | **Hardware Acceleration** | NVIDIA CUDA (`fusion.cu`), Apple Metal (`fusion.metal`), C++ SIMD, NumPy | 4-tier graceful fallback guarantees 100% execution across Linux, macOS, and Windows. |
 
 ---
@@ -173,7 +173,7 @@ $$\text{QSI} = \text{round}\left( n_{\text{qubits}} \cdot \left[ 100.0 + 50.0 \c
 
 ## Running Tests
 
-QuaComp maintains a 100% pass rate across 279 unit tests (`1 skipped` for live NVIDIA CUDA hardware when executed on non-CUDA hosts):
+QuaComp maintains a 100% pass rate across 286 unit tests (`1 skipped` for live NVIDIA CUDA hardware when executed on non-CUDA hosts):
 
 ```bash
 python -m pytest tests/ -v
@@ -183,14 +183,14 @@ python -m pytest tests/ -v
 
 ## Reference Hardware Baselines
 
-| Reference Platform | Memory | Device | Peak Roofline Bandwidth | Sample Baseline Profile |
-| :--- | :---: | :---: | :---: | :--- |
-| **AMD Ryzen 3 5300U** | 11.33 GB DDR4 | CPU | 3.55 GB/s | [`example_ryzen3_5300u.json`](results/registry/example_ryzen3_5300u.json) |
-| **AMD Ryzen 7 5800H** | 16.00 GB DDR4 | CPU | 14.32 GB/s | [`example_ryzen7_5800h.json`](results/registry/example_ryzen7_5800h.json) |
-| **Apple M3 (8-core)** | 24.00 GB Unified | CPU / Metal | 46.89 GB/s | [`example_apple_m3.json`](results/registry/example_apple_m3.json) |
-| **Apple M4 Max** | 128.00 GB Unified | Metal | 357.63 GB/s | [`example_apple_m4_max.json`](results/registry/example_apple_m4_max.json) |
-| **AWS Graviton4** | 32.00 GB DDR5 | CPU | 89.41 GB/s | [`example_aws_graviton4.json`](results/registry/example_aws_graviton4.json) |
-| **NVIDIA H100 (80GB)** | 80.00 GB HBM3 | CUDA | 1,788.14 GB/s | [`example_nvidia_h100.json`](results/registry/example_nvidia_h100.json) |
+| Reference Platform | Memory | Device | QSI Score | Effective Bandwidth | Sample Baseline Profile |
+| :--- | :---: | :---: | :---: | :---: | :--- |
+| **AMD Ryzen 3 5300U** | 11.33 GB DDR4 | CPU | 5,056.88 | 12.10 GB/s | [`example_ryzen3_5300u.json`](results/registry/example_ryzen3_5300u.json) |
+| **AMD Ryzen 7 5800H** | 16.00 GB DDR4 | CPU | 5,226.80 | 38.51 GB/s | [`example_ryzen7_5800h.json`](results/registry/example_ryzen7_5800h.json) |
+| **Apple M3 (8-core)** | 24.00 GB Unified | CPU / Metal | 5,505.48 | 86.16 GB/s | [`example_apple_m3.json`](results/registry/example_apple_m3.json) |
+| **AWS Graviton4** | 768.00 GB DDR5 | CPU | 6,109.19 | 339.86 GB/s | [`example_aws_graviton4.json`](results/registry/example_aws_graviton4.json) |
+| **Apple M4 Max** | 128.00 GB Unified | CPU / Metal | 6,232.11 | 422.53 GB/s | [`example_apple_m4_max.json`](results/registry/example_apple_m4_max.json) |
+| **NVIDIA H100 (80GB)** | 80.00 GB HBM3 | CUDA | 7,083.56 | 2,399.05 GB/s | [`example_nvidia_h100.json`](results/registry/example_nvidia_h100.json) |
 
 ---
 
@@ -214,7 +214,7 @@ QuaComp/
 │   ├── profiler/           # Solver-aware Roofline telemetry, memory guards, energy profiler
 │   ├── reporter/           # JSON/Markdown exporters and Matplotlib chart generator
 │   └── scorer/             # QSI heuristic calculator and Academic Verification Suite
-└── tests/                  # 25 test suites (279 passed, 1 skipped)
+└── tests/                  # 25 test suites (286 passed, 1 skipped)
 ```
 
 ---

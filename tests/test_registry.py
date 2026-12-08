@@ -318,3 +318,44 @@ def test_enterprise_baselines_bandwidth_attributes():
         assert "description" in meta, f"Missing description for {alias}"
         assert len(meta["description"]) > 0
         assert "device" in meta, f"Missing device for {alias}"
+
+
+def test_baseline_json_files_match_qsi_formula_and_catalog():
+    """Verify every registry baseline JSON and catalog entry matches calculate_scoring_breakdown()."""
+    import json
+    from src.scorer.calculator import calculate_scoring_breakdown, categorize_score
+
+    registry_dir = os.path.join("results", "registry")
+    for alias, meta in ENTERPRISE_BASELINES.items():
+        fpath = os.path.join(registry_dir, meta["filename"])
+        with open(fpath, "r", encoding="utf-8") as f:
+            disk_data = json.load(f)
+
+        for source_name, data in (("disk", disk_data), ("catalog", meta["default_data"])):
+            best_run = max(data["results"], key=lambda x: x["qubits"])
+            expected = calculate_scoring_breakdown(
+                best_run["qubits"],
+                best_run["gates"],
+                best_run["mean_latency"],
+                fidelity=best_run.get("fidelity", 100.0),
+                sim_method=best_run.get("method", "statevector"),
+            )
+            expected_cat = categorize_score(expected["composite_score"])
+
+            assert data["final_score"] == pytest.approx(expected["composite_score"], abs=0.05), (
+                f"{alias} ({source_name}) final_score drifted from QSI formula"
+            )
+            assert data["final_composite_score"] == pytest.approx(expected["composite_score"], abs=0.05)
+            assert data["performance_category"] == expected_cat
+            assert data["scoring_breakdown"]["capacity_metric"] == expected["capacity_metric"]
+            assert data["scoring_breakdown"]["effective_bandwidth_gbps"] == pytest.approx(
+                expected["effective_bandwidth_gbps"], abs=0.01
+            )
+            assert data["academic_benchmarks"]["effective_bandwidth_gbps"] == pytest.approx(
+                expected["effective_bandwidth_gbps"], abs=0.01
+            )
+
+        assert disk_data["final_score"] == meta["default_data"]["final_score"]
+        assert disk_data["academic_benchmarks"]["effective_bandwidth_gbps"] == (
+            meta["default_data"]["academic_benchmarks"]["effective_bandwidth_gbps"]
+        )

@@ -21,19 +21,22 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
         "category": "High-End Laptop",
         "default_data": {
             "timestamp": "2026-08-12T10:15:00",
-            "final_score": 335544830.0,
-            "final_composite_score": 335544830.0,
+            "final_score": 5505.48,
+            "final_composite_score": 5505.48,
             "score_type": "QuaComp Synthetic Index (QSI)",
             "scoring_breakdown": {
                 "capacity_metric": 33554432.0,
-                "throughput_metric": 510.0,
-                "effective_bandwidth_gbps": 82.64
+                "throughput_metric": 80.24,
+                "throughput_kgps": 0.0802,
+                "effective_bandwidth_gbps": 86.155,
+                "fidelity_factor": 1.0
             },
             "academic_benchmarks": {
-                "effective_bandwidth_gbps": 82.64,
+                "gate_throughput_kgps": 0.0802,
+                "effective_bandwidth_gbps": 86.155,
                 "arithmetic_intensity_flops_per_byte": 0.4375
             },
-            "performance_category": "Extreme Workstation",
+            "performance_category": "Mid-Range",
             "max_qubits_simulated": 25,
             "system_metadata": {
                 "cpu_name": "Apple M3 (8-core CPU)",
@@ -44,8 +47,8 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
             },
             "results": [
                 {"qubits": 10, "success": True, "latency": 0.082, "mean_latency": 0.082, "median_latency": 0.081, "std_latency": 0.008, "runs_count": 3, "gates": 60, "cpu_usage": 92.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 20, "success": True, "latency": 0.245, "mean_latency": 0.245, "median_latency": 0.243, "std_latency": 0.012, "runs_count": 3, "gates": 220, "cpu_usage": 89.4, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 25, "success": True, "latency": 0.637, "mean_latency": 0.637, "median_latency": 0.635, "std_latency": 0.018, "runs_count": 3, "gates": 330, "cpu_usage": 94.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
+                {"qubits": 20, "success": True, "latency": 0.095, "mean_latency": 0.095, "median_latency": 0.094, "std_latency": 0.005, "runs_count": 3, "gates": 220, "cpu_usage": 89.4, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
+                {"qubits": 25, "success": True, "latency": 4.2, "mean_latency": 4.2, "median_latency": 4.18, "std_latency": 0.065, "runs_count": 3, "gates": 337, "cpu_usage": 94.1, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
             ]
         }
     },
@@ -56,19 +59,22 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
         "category": "Entry-Level Laptop",
         "default_data": {
             "timestamp": "2026-08-10T21:02:55",
-            "final_score": 10486120.47,
-            "final_composite_score": 10486120.47,
+            "final_score": 5056.88,
+            "final_composite_score": 5056.88,
             "score_type": "QuaComp Synthetic Index (QSI)",
             "scoring_breakdown": {
                 "capacity_metric": 1048576.0,
-                "throughput_metric": 360.47,
-                "effective_bandwidth_gbps": 28.52
+                "throughput_metric": 360.48,
+                "throughput_kgps": 0.3605,
+                "effective_bandwidth_gbps": 12.0956,
+                "fidelity_factor": 1.0
             },
             "academic_benchmarks": {
-                "effective_bandwidth_gbps": 28.52,
+                "gate_throughput_kgps": 0.3605,
+                "effective_bandwidth_gbps": 12.0956,
                 "arithmetic_intensity_flops_per_byte": 0.4375
             },
-            "performance_category": "High-Performance",
+            "performance_category": "Mid-Range",
             "max_qubits_simulated": 20,
             "system_metadata": {
                 "cpu_name": "AMD Ryzen 3 5300U with Radeon Graphics",
@@ -79,8 +85,8 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
             },
             "results": [
                 {"qubits": 10, "success": True, "latency": 0.312, "mean_latency": 0.312, "median_latency": 0.305, "std_latency": 0.081, "runs_count": 3, "gates": 60, "cpu_usage": 82.8, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 15, "success": True, "latency": 0.315, "mean_latency": 0.315, "median_latency": 0.310, "std_latency": 0.082, "runs_count": 3, "gates": 127, "cpu_usage": 70.7, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 20, "success": True, "latency": 0.6103, "mean_latency": 0.6103, "median_latency": 0.605, "std_latency": 0.1028, "runs_count": 3, "gates": 220, "cpu_usage": 88.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
+                {"qubits": 15, "success": True, "latency": 0.315, "mean_latency": 0.315, "median_latency": 0.31, "std_latency": 0.082, "runs_count": 3, "gates": 127, "cpu_usage": 70.7, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
+                {"qubits": 20, "success": True, "latency": 0.6103, "mean_latency": 0.6103, "median_latency": 0.605, "std_latency": 0.1028, "runs_count": 3, "gates": 220, "cpu_usage": 43.9, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
             ]
         }
     },
@@ -91,19 +97,22 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
         "category": "Performance Workstation",
         "default_data": {
             "timestamp": "2026-08-11T14:30:00",
-            "final_score": 167772480.0,
-            "final_composite_score": 167772480.0,
+            "final_score": 5226.8,
+            "final_composite_score": 5226.8,
             "score_type": "QuaComp Synthetic Index (QSI)",
             "scoring_breakdown": {
                 "capacity_metric": 16777216.0,
-                "throughput_metric": 320.0,
-                "effective_bandwidth_gbps": 38.45
+                "throughput_metric": 71.72,
+                "throughput_kgps": 0.0717,
+                "effective_bandwidth_gbps": 38.5066,
+                "fidelity_factor": 1.0
             },
             "academic_benchmarks": {
-                "effective_bandwidth_gbps": 38.45,
+                "gate_throughput_kgps": 0.0717,
+                "effective_bandwidth_gbps": 38.5066,
                 "arithmetic_intensity_flops_per_byte": 0.4375
             },
-            "performance_category": "Extreme Workstation",
+            "performance_category": "Mid-Range",
             "max_qubits_simulated": 24,
             "system_metadata": {
                 "cpu_name": "AMD Ryzen 7 5800H with Radeon Graphics",
@@ -114,8 +123,8 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
             },
             "results": [
                 {"qubits": 10, "success": True, "latency": 0.125, "mean_latency": 0.125, "median_latency": 0.122, "std_latency": 0.015, "runs_count": 3, "gates": 60, "cpu_usage": 88.5, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 20, "success": True, "latency": 0.385, "mean_latency": 0.385, "median_latency": 0.381, "std_latency": 0.022, "runs_count": 3, "gates": 220, "cpu_usage": 82.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 24, "success": True, "latency": 0.9625, "mean_latency": 0.9625, "median_latency": 0.958, "std_latency": 0.045, "runs_count": 3, "gates": 300, "cpu_usage": 91.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
+                {"qubits": 20, "success": True, "latency": 0.215, "mean_latency": 0.215, "median_latency": 0.212, "std_latency": 0.014, "runs_count": 3, "gates": 220, "cpu_usage": 82.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
+                {"qubits": 24, "success": True, "latency": 4.35, "mean_latency": 4.35, "median_latency": 4.33, "std_latency": 0.085, "runs_count": 3, "gates": 312, "cpu_usage": 91.2, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
             ]
         }
     },
@@ -126,19 +135,22 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
         "category": "Extreme Workstation",
         "default_data": {
             "timestamp": "2026-08-15T12:00:00",
-            "final_score": 671089200.0,
-            "final_composite_score": 671089200.0,
+            "final_score": 6232.11,
+            "final_composite_score": 6232.11,
             "score_type": "QuaComp Synthetic Index (QSI)",
             "scoring_breakdown": {
                 "capacity_metric": 67108864.0,
-                "throughput_metric": 1200.0,
-                "effective_bandwidth_gbps": 442.80
+                "throughput_metric": 196.76,
+                "throughput_kgps": 0.1968,
+                "effective_bandwidth_gbps": 422.5319,
+                "fidelity_factor": 1.0
             },
             "academic_benchmarks": {
-                "effective_bandwidth_gbps": 442.80,
+                "gate_throughput_kgps": 0.1968,
+                "effective_bandwidth_gbps": 422.5319,
                 "arithmetic_intensity_flops_per_byte": 0.4375
             },
-            "performance_category": "Extreme Workstation",
+            "performance_category": "High-Performance",
             "max_qubits_simulated": 26,
             "system_metadata": {
                 "cpu_name": "Apple M4 Max (16-core CPU)",
@@ -149,8 +161,8 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
             },
             "results": [
                 {"qubits": 10, "success": True, "latency": 0.042, "mean_latency": 0.042, "median_latency": 0.041, "std_latency": 0.003, "runs_count": 3, "gates": 60, "cpu_usage": 85.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 20, "success": True, "latency": 0.125, "mean_latency": 0.125, "median_latency": 0.124, "std_latency": 0.005, "runs_count": 3, "gates": 220, "cpu_usage": 91.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 26, "success": True, "latency": 0.890, "mean_latency": 0.890, "median_latency": 0.885, "std_latency": 0.015, "runs_count": 3, "gates": 360, "cpu_usage": 96.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
+                {"qubits": 20, "success": True, "latency": 0.019, "mean_latency": 0.019, "median_latency": 0.018, "std_latency": 0.002, "runs_count": 3, "gates": 220, "cpu_usage": 91.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
+                {"qubits": 26, "success": True, "latency": 1.85, "mean_latency": 1.85, "median_latency": 1.84, "std_latency": 0.025, "runs_count": 3, "gates": 364, "cpu_usage": 96.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
             ]
         }
     },
@@ -161,19 +173,22 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
         "category": "Data Center Accelerator",
         "default_data": {
             "timestamp": "2026-08-16T14:00:00",
-            "final_score": 1342178000.0,
-            "final_composite_score": 1342178000.0,
+            "final_score": 7083.56,
+            "final_composite_score": 7083.56,
             "score_type": "QuaComp Synthetic Index (QSI)",
             "scoring_breakdown": {
                 "capacity_metric": 134217728.0,
-                "throughput_metric": 3800.0,
-                "effective_bandwidth_gbps": 2450.00
+                "throughput_metric": 558.57,
+                "throughput_kgps": 0.5586,
+                "effective_bandwidth_gbps": 2399.046,
+                "fidelity_factor": 1.0
             },
             "academic_benchmarks": {
-                "effective_bandwidth_gbps": 2450.00,
+                "gate_throughput_kgps": 0.5586,
+                "effective_bandwidth_gbps": 2399.046,
                 "arithmetic_intensity_flops_per_byte": 0.4375
             },
-            "performance_category": "Data Center GPU",
+            "performance_category": "High-Performance",
             "max_qubits_simulated": 27,
             "system_metadata": {
                 "cpu_name": "Intel Xeon Platinum 8480+",
@@ -186,8 +201,8 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
             },
             "results": [
                 {"qubits": 10, "success": True, "latency": 0.015, "mean_latency": 0.015, "median_latency": 0.014, "std_latency": 0.001, "runs_count": 3, "gates": 60, "cpu_usage": 30.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 20, "success": True, "latency": 0.038, "mean_latency": 0.038, "median_latency": 0.037, "std_latency": 0.002, "runs_count": 3, "gates": 220, "cpu_usage": 45.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 27, "success": True, "latency": 0.450, "mean_latency": 0.450, "median_latency": 0.448, "std_latency": 0.008, "runs_count": 3, "gates": 390, "cpu_usage": 60.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
+                {"qubits": 20, "success": True, "latency": 0.004, "mean_latency": 0.004, "median_latency": 0.004, "std_latency": 0.0004, "runs_count": 3, "gates": 220, "cpu_usage": 45.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
+                {"qubits": 27, "success": True, "latency": 0.7, "mean_latency": 0.7, "median_latency": 0.696, "std_latency": 0.012, "runs_count": 3, "gates": 391, "cpu_usage": 60.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
             ]
         }
     },
@@ -198,19 +213,22 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
         "category": "Cloud HPC",
         "default_data": {
             "timestamp": "2026-08-18T08:00:00",
-            "final_score": 536872000.0,
-            "final_composite_score": 536872000.0,
+            "final_score": 6109.19,
+            "final_composite_score": 6109.19,
             "score_type": "QuaComp Synthetic Index (QSI)",
             "scoring_breakdown": {
-                "capacity_metric": 53687091.0,
-                "throughput_metric": 1850.0,
-                "effective_bandwidth_gbps": 395.20
+                "capacity_metric": 67108864.0,
+                "throughput_metric": 158.26,
+                "throughput_kgps": 0.1583,
+                "effective_bandwidth_gbps": 339.8626,
+                "fidelity_factor": 1.0
             },
             "academic_benchmarks": {
-                "effective_bandwidth_gbps": 395.20,
+                "gate_throughput_kgps": 0.1583,
+                "effective_bandwidth_gbps": 339.8626,
                 "arithmetic_intensity_flops_per_byte": 0.4375
             },
-            "performance_category": "Cloud Server",
+            "performance_category": "High-Performance",
             "max_qubits_simulated": 26,
             "system_metadata": {
                 "cpu_name": "AWS Graviton4",
@@ -221,8 +239,8 @@ ENTERPRISE_BASELINES: Dict[str, Dict[str, Any]] = {
             },
             "results": [
                 {"qubits": 10, "success": True, "latency": 0.035, "mean_latency": 0.035, "median_latency": 0.034, "std_latency": 0.002, "runs_count": 3, "gates": 60, "cpu_usage": 70.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 20, "success": True, "latency": 0.095, "mean_latency": 0.095, "median_latency": 0.094, "std_latency": 0.004, "runs_count": 3, "gates": 220, "cpu_usage": 80.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
-                {"qubits": 26, "success": True, "latency": 0.720, "mean_latency": 0.720, "median_latency": 0.715, "std_latency": 0.012, "runs_count": 3, "gates": 360, "cpu_usage": 92.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
+                {"qubits": 20, "success": True, "latency": 0.025, "mean_latency": 0.025, "median_latency": 0.024, "std_latency": 0.002, "runs_count": 3, "gates": 220, "cpu_usage": 80.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0},
+                {"qubits": 26, "success": True, "latency": 2.3, "mean_latency": 2.3, "median_latency": 2.28, "std_latency": 0.035, "runs_count": 3, "gates": 364, "cpu_usage": 92.0, "ram_status": "SAFE", "workload_label": "QFT", "method": "statevector", "noise_level": "none", "fidelity": 100.0, "overhead_ratio": 0.0}
             ]
         }
     }

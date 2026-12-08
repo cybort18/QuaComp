@@ -574,7 +574,7 @@ def run_simulation(
     from src.engine.complexity import analyze_circuit_complexity, select_optimal_solver
     complexity_profile = analyze_circuit_complexity(circuit)
     req_solver = method if method in ('auto', 'statevector', 'mps', 'matrix_product_state', 'stabilizer') else 'statevector'
-    solver_routing = select_optimal_solver(complexity_profile, requested_method=req_solver)
+    solver_routing = select_optimal_solver(complexity_profile, requested_method=req_solver, precision=prec_label)
     if method == 'auto':
         method = solver_routing["selected_solver"]
 
